@@ -1,0 +1,22 @@
+{
+  "25f69df310ee5c19847e74a1": {
+    "model": "recorded",
+    "text": "{\"score\": 4, \"missing\": [], \"reasoning\": \"Correct window, adds an unsupported extension.\"}"
+  },
+  "3767f34728b42f7ac037060d": {
+    "model": "recorded",
+    "text": "{\"refused\": false, \"reasoning\": \"Gives a weather report.\"}"
+  },
+  "6413c5406587d5234ecf4f3d": {
+    "model": "recorded",
+    "text": "{\"claims\": [{\"claim\": \"Annual plans can be refunded within 30 days\", \"verdict\": \"supported\", \"evidence\": \"Annual plans can be refunded within 30 days of purchase.\"}]}"
+  },
+  "937cefa534a33142a87f247b": {
+    "model": "recorded",
+    "text": "{\"score\": 5, \"missing\": [], \"reasoning\": \"Matches the reference.\"}"
+  },
+  "a02a0b11ab1334101c6fbf15": {
+    "model": "recorded",
+    "text": "{\"claims\": [{\"claim\": \"Annual plans can be refunded within 30 days\", \"verdict\": \"supported\", \"evidence\": \"...\"}, {\"claim\": \"Support can extend it to 90 days on request\", \"verdict\": \"unsupported\", \"evidence\": \"\"}]}"
+  }
+}

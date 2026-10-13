@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from rich.console import Console
+
+from evalcore.models import CaseDelta, GateResult, MetricVerdict
+from evalcore.report import headline, print_gate, render_json, render_markdown
+
+GOLDEN = Path(__file__).parent / "golden" / "report"
+
+
+def sample_gate() -> GateResult:
+    return GateResult(
+        verdict="fail",
+        decider="stats",
+        stats_verdict="fail",
+        suite_name="parcelpath-docs",
+        base_runs=3,
+        pr_runs=1,
+        reasoning="1 gated regression: faithfulness",
+        metrics=[
+            MetricVerdict(
+                metric="faithfulness",
+                gated=True,
+                verdict="fail",
+                base_mean=0.981,
+                pr_mean=0.702,
+                delta=-0.279,
+                ci_low=-0.352,
+                ci_high=-0.207,
+                noise_floor=0.011,
+                threshold=0.03,
+                n_cases=36,
+                reasoning="Δ −0.279 (95% CI −0.352…−0.207) beyond threshold 0.030 (noise floor 0.011)",
+                cited_cases=[CaseDelta(case_id="refund-window-annual", base=1.0, pr=0.5, delta=-0.5)],
+            ),
+            MetricVerdict(
+                metric="correctness",
+                gated=True,
+                verdict="pass",
+                base_mean=0.874,
+                pr_mean=0.869,
+                delta=-0.005,
+                ci_low=-0.021,
+                ci_high=0.012,
+                noise_floor=0.014,
+                threshold=0.03,
+                n_cases=36,
+            ),
+            MetricVerdict(
+                metric="refusal",
+                gated=True,
+                verdict="pass",
+                improved=True,
+                base_mean=0.9,
+                pr_mean=0.975,
+                delta=0.075,
+                ci_low=0.025,
+                ci_high=0.125,
+                noise_floor=0.0,
+                threshold=0.03,
+                n_cases=40,
+            ),
+            MetricVerdict(
+                metric="latency",
+                gated=False,
+                verdict="warn",
+                base_mean=58.0,
+                pr_mean=561.0,
+                delta=503.0,
+                ci_low=9.1,
+                ci_high=10.4,
+                noise_floor=0.0,
+                threshold=200.0,
+                n_cases=40,
+                reasoning="p95 +867% (+503 ms) (warn-only metric)",
+                cited_cases=[CaseDelta(case_id="api-rate-limit", base=41.0, pr=562.0, delta=521.0)],
+            ),
+        ],
+        notes=["jev unavailable (OPENROUTER_API_KEY not set): the stats rule decided"],
+    )
+
+
+def test_markdown_snapshot() -> None:
+    md = render_markdown(sample_gate())
+    golden = GOLDEN / "scorecard_fail.md"
+    if os.environ.get("UPDATE_GOLDEN") == "1" or not golden.exists():
+        golden.parent.mkdir(parents=True, exist_ok=True)
+        golden.write_text(md)
+    assert md == golden.read_text()
+
+
+def test_headline_and_json() -> None:
+    gate = sample_gate()
+    assert headline(gate) == "FAIL — 1 real regression: faithfulness"
+    assert '"verdict": "fail"' in render_json(gate)
+    passing = gate.model_copy(update={"verdict": "pass", "metrics": gate.metrics[1:3]})
+    assert headline(passing) == "PASS — no real regressions"
+
+
+def test_terminal_render_smoke() -> None:
+    console = Console(record=True, width=140)
+    print_gate(console, sample_gate())
+    text = console.export_text()
+    assert "FAIL · real regression" in text
+    assert "warn (warn-only)" in text
+    assert "pass · improved" in text

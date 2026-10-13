@@ -201,6 +201,7 @@ class CaseResult(_Model):
     expect: Literal["answer", "refuse"] = "answer"
     response: Response
     scores: dict[str, Score] = Field(default_factory=dict)
+    judge_errors: dict[str, str] = Field(default_factory=dict)
 
 
 class RunResult(_Model):

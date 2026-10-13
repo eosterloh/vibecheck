@@ -81,10 +81,17 @@ def suite_to_dict(suite: Suite) -> dict[str, Any]:
     }
     for key in ("gate", "judge"):
         defaults = type(getattr(suite, key))().model_dump(mode="json")
-        data[key] = {k: v for k, v in data[key].items() if v != defaults.get(k) or k in ("min_effect", "gated", "baseline_runs", "model", "samples", "prompts")}
+        data[key] = {
+            k: v
+            for k, v in data[key].items()
+            if v != defaults.get(k)
+            or k in ("min_effect", "gated", "baseline_runs", "model", "samples", "prompts")
+        }
     cases = []
     for c in data["cases"]:
-        cases.append({k: v for k, v in c.items() if v not in ([], {}, None) and not (k == "expect" and v == "answer")})
+        cases.append(
+            {k: v for k, v in c.items() if v not in ([], {}, None) and not (k == "expect" and v == "answer")}
+        )
     data["cases"] = cases
     if not data.get("graders"):
         data.pop("graders", None)
@@ -127,7 +134,9 @@ def validate_file(path: str | Path) -> tuple[Suite | None, list[str]]:
     if "correctness" in suite.metrics and refs == 0:
         warnings.append("metric 'correctness' is enabled but no case has a reference answer")
     if "refusal" in suite.metrics and not any(c.expect == "refuse" for c in suite.cases):
-        warnings.append("metric 'refusal' is enabled but no case expects a refusal (only false refusals will be scored)")
+        warnings.append(
+            "metric 'refusal' is enabled but no case expects a refusal (only false refusals will be scored)"
+        )
     for g in suite.gate.gated:
         if g not in suite.effective_metrics():
             warnings.append(f"gate.gated lists '{g}' which is not in metrics")

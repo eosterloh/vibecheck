@@ -166,7 +166,9 @@ async def complete(
     raise LLMError(f"{model}: {last}")
 
 
-async def complete_json(model: str, messages: list[dict[str, str]], **kw: Any) -> tuple[dict[str, Any], LLMResult]:
+async def complete_json(
+    model: str, messages: list[dict[str, str]], **kw: Any
+) -> tuple[dict[str, Any], LLMResult]:
     res = await complete(model, messages, json_mode=True, **kw)
     return parse_json(res.text), res
 
