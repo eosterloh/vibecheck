@@ -56,7 +56,7 @@ module = ["litellm.*", "jsonpath_ng.*", "pypdf.*", "rapidfuzz.*", "ragas.*", "de
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-testpaths = ["core/tests"]
+testpaths = ["core/tests", "demos/rag_app/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = ["live: calls real LLM / network APIs (skipped unless EVALCORE_LIVE=1)"]
