@@ -234,6 +234,9 @@ def init(
         suite.metrics = [m for m in suite.metrics if m not in ("faithfulness", "context_recall")]
         suite.gate.gated = [m for m in suite.gate.gated if m != "faithfulness"]
         err.print("[yellow]no contexts path: faithfulness and context_recall disabled[/yellow]")
+    elif "context_recall" in suite.metrics and "context_recall" not in suite.gate.gated:
+        # With retrieved contexts available, a retrieval regression is a real regression for a RAG app.
+        suite.gate.gated = [*suite.gate.gated, "context_recall"]
     save_suite(suite, out)
     origins = Counter(c.origin for c in cases)
     console.print(

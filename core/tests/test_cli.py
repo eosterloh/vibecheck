@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from evalcore.cli import app
 from evalcore.models import Baseline
-from evalcore.suite_io import save_suite, write_json
+from evalcore.suite_io import load_suite, save_suite, write_json
 
 from helpers import make_run, make_suite
 
@@ -118,3 +118,16 @@ def test_accept_rolls_window(tmp_path: Path, suite_file: Path) -> None:
     op = write_json(other, tmp_path / "other.json")
     res = runner.invoke(app, ["accept", "--run", str(op), "--baseline", str(bp), "--suite", str(suite_file)])
     assert res.exit_code == 3 and "frozen per suite" in res.output.replace("\n", " ")
+
+
+@pytest.mark.parametrize("contexts", [True, False])
+def test_init_gates_context_recall_only_with_contexts(tmp_path: Path, contexts: bool) -> None:
+    out = tmp_path / "suite.yaml"
+    args = ["init", "--docs", "demos/rag_app/docs", "--seeds", "demos/seeds.txt", "--no-probe", "--out", str(out)]
+    if contexts:
+        args += ["--contexts-path", "$.sources[*].text"]
+    res = runner.invoke(app, args)
+    assert res.exit_code == 0, res.output
+    suite = load_suite(out)
+    assert ("context_recall" in suite.gate.gated) is contexts
+    assert ("faithfulness" in suite.metrics) is contexts
