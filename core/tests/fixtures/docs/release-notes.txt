@@ -1,0 +1,10 @@
+Version 4.2 adds wick barcode capture for every pour station in the studio.
+Version 4.1 stores cure photos for 18 months beside the completed batch record.
+The 4.0 release lets owners duplicate a formula within 3 clicks from the library.
+Version 3.9 requires a lot code before a scented batch can be marked finished.
+Pick lists in version 3.8 can be reprinted within 15 minutes after a scanner fault.
+Version 3.7 supports standing wholesale orders for Foundry studios with net terms.
+The 3.6 update allows a maximum of 40 cure trays to be tracked on one rack.
+Version 3.5 keeps deleted draft batches recoverable for 9 days in the trash view.
+Buyer portals in version 3.4 email return labels within 20 minutes of approval.
+Version 3.3 includes 120 starter oils in the Wickery fragrance library at signup.
