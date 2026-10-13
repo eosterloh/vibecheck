@@ -127,7 +127,8 @@ def render_markdown(gate: GateResult, *, pr: list[RunResult] | None = None) -> s
             "so it is reported as a warning, not a failure.</sub>"
         )
     if gate.notes:
-        lines += ["", *[f"> {n}" for n in gate.notes]]
+        # A bare ">" between notes keeps each one its own paragraph instead of merging into one line.
+        lines += ["", "\n>\n".join(f"> {n}" for n in gate.notes)]
     return "\n".join(lines) + "\n"
 
 
