@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from rich import box
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
@@ -129,29 +130,43 @@ def render_json(gate: GateResult) -> str:
     return gate.model_dump_json(indent=2)
 
 
+def _fmt_ci_short(v: MetricVerdict) -> str:
+    if v.metric == "latency":
+        return f"×{v.ci_low:.1f}…×{v.ci_high:.1f}"
+    return f"{v.ci_low:+.2f}…{v.ci_high:+.2f}".replace("-", "−")
+
+
 def print_gate(console: Console, gate: GateResult) -> None:
+    gated = [v.metric for v in gate.metrics if v.gated]
+    runs = f"{gate.pr_runs} run{'s' if gate.pr_runs != 1 else ''}"
     table = Table(
-        title=f"{gate.suite_name}: PR ({gate.pr_runs} run) vs baseline ({gate.base_runs} runs)",
+        title=f"{gate.suite_name}: PR ({runs}) vs baseline ({gate.base_runs} runs)",
         title_justify="left",
+        caption=f"gated: {', '.join(gated)}" if gated else None,
+        caption_justify="left",
+        box=box.SIMPLE_HEAD,
+        padding=(0, 1, 0, 0),
+        show_edge=False,
     )
     for col, just in [
         ("Metric", "left"),
-        ("Baseline", "right"),
+        ("Base", "right"),
         ("PR", "right"),
         ("Δ", "right"),
         ("95% CI", "left"),
-        ("Noise floor", "right"),
+        ("Floor", "right"),
         ("Verdict", "left"),
     ]:
-        table.add_column(col, justify=just, no_wrap=col in ("Metric", "Verdict", "95% CI"))  # type: ignore[arg-type]
+        # Numbers never wrap; on narrow terminals (CI logs are often 80 columns) the name and verdict wrap.
+        table.add_column(col, justify=just, no_wrap=col not in ("Metric", "Verdict"))  # type: ignore[arg-type]
     for v in gate.metrics:
         floor = "—" if v.metric == "latency" else f"{v.noise_floor:.3f}"
         table.add_row(
-            _metric_name(v),
+            "latency p95" if v.metric == "latency" else v.metric,
             _fmt_val(v, v.base_mean),
             _fmt_val(v, v.pr_mean),
             _fmt_delta(v),
-            _fmt_ci(v),
+            _fmt_ci_short(v),
             floor,
             Text(
                 _label(v),

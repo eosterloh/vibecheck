@@ -101,9 +101,20 @@ def test_headline_and_json() -> None:
 
 
 def test_terminal_render_smoke() -> None:
-    console = Console(record=True, width=140)
+    # Rich ignores width on TERM=dumb unless height is set too.
+    console = Console(record=True, width=140, height=40)
     print_gate(console, sample_gate())
     text = console.export_text()
     assert "FAIL · real regression" in text
     assert "warn (warn-only)" in text
     assert "pass · improved" in text
+    assert "gated: faithfulness" in text
+
+
+def test_terminal_render_fits_80_columns() -> None:
+    console = Console(record=True, width=80, height=40)
+    print_gate(console, sample_gate())
+    table = console.export_text().split("FAIL —")[0]
+    assert all(len(line) <= 80 for line in table.splitlines())
+    for value in ("faithfulness", "0.981", "0.702", "−0.279", "−0.35…−0.21", "0.011", "58 ms", "561 ms"):
+        assert value in table
