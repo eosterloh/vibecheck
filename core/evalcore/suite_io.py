@@ -72,7 +72,11 @@ def dump_yaml(data: Any) -> str:
 
 def suite_to_dict(suite: Suite) -> dict[str, Any]:
     data = suite.model_dump(mode="json", by_alias=True, exclude_none=True)
-    target_defaults = type(suite.target).model_construct().model_dump(mode="json")
+    target_defaults = {
+        name: f.get_default(call_default_factory=True)
+        for name, f in type(suite.target).model_fields.items()
+        if not f.is_required()
+    }
     data["target"] = {
         k: v
         for k, v in data["target"].items()
