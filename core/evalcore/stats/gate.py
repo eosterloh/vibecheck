@@ -236,7 +236,8 @@ def _score_verdict(
             reasoning=f"insufficient paired cases (n={n})",
         )
     fail = delta < -thr and hi < 0.0
-    crosses = lo < 0.0 < hi
+    # A CI touching zero from below (hi == 0, common with few binary cases) counts as crossing zero.
+    crosses = lo < 0.0 <= hi
     warn = (hi < 0.0 and not fail) or (crosses and delta < -cfg.min_effect)
     improved = delta > thr and lo > 0.0
     borderline = bool(gated and lo < -thr < hi)

@@ -105,8 +105,7 @@ async def test_multi_grader_from_named_assertions_and_replayed_grades() -> None:
         ],
         meta={"x-openai": {"recorded_results": {"judge": {"score": 1.0, "passed": True}}}},
     )
-    suite = make_suite([case], metrics=["assertions", "judge", "combo"])
-    suite.graders = [
+    graders = [
         GraderSpec(name="judge", type="label_model", labels=["yes", "no"], passing_labels=["yes"]),
         GraderSpec(
             name="combo",
@@ -115,6 +114,7 @@ async def test_multi_grader_from_named_assertions_and_replayed_grades() -> None:
             calculate_output="(exact + loose + judge) / 3",
         ),
     ]
+    suite = make_suite([case], metrics=["assertions", "judge", "combo"], graders=graders)
     adapter = FakeAdapter({"c1": Response(answer="4", replayed=True)})
     run = await run_suite(suite, adapter=adapter)
     scores = run.cases[0].scores
