@@ -45,7 +45,7 @@ def build_payload(
         base_vals = [r.values(m) for r in base]
         pr_vals = [r.values(m) for r in pr]
         common = set.intersection(*(set(v) for v in base_vals + pr_vals)) if base_vals and pr_vals else set()
-        deltas = []
+        deltas: list[dict[str, Any]] = []
         for cid in sorted(common):
             b = statistics.fmean(v[cid] for v in base_vals)
             p = statistics.fmean(v[cid] for v in pr_vals)
