@@ -13,6 +13,7 @@ import argparse
 import contextlib
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -25,6 +26,7 @@ import yaml
 
 from evalcore.models import GateResult
 from evalcore.report import render_markdown
+from evalcore.suite_io import load_run
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMOS = ROOT / "demos"
@@ -101,6 +103,7 @@ def main() -> int:
     out: Path = args.out
     evals = out / ".evals"
     cards = out / "scorecards"
+    shutil.rmtree(cards, ignore_errors=True)
     cards.mkdir(parents=True, exist_ok=True)
     variants = yaml.safe_load((DEMOS / "broken_variants.yaml").read_text())["variants"]
     by_name = {v["name"]: v for v in variants}
@@ -145,6 +148,7 @@ def main() -> int:
             repeats = noop_repeats if name == "noop" else 1
             for i in range(repeats):
                 path = cards / (f"{name}.json" if repeats == 1 else f"{name}-{i + 1}.json")
+                runs_dir = cards / "runs" / path.stem
                 evalbot(
                     "check",
                     "--suite",
@@ -157,9 +161,12 @@ def main() -> int:
                     str(path),
                     "--format",
                     "table",
+                    "--save-runs",
+                    str(runs_dir),
                 )
                 gate = GateResult.model_validate_json(path.read_text())
-                path.with_suffix(".md").write_text(render_markdown(gate))
+                pr_runs = [load_run(p) for p in sorted(runs_dir.glob("*.json"))]
+                path.with_suffix(".md").write_text(render_markdown(gate, pr=pr_runs))
                 results.setdefault(name, []).append(gate)
 
     suite_cases = len(yaml.safe_load(suite.read_text())["cases"])
