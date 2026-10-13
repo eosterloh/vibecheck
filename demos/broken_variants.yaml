@@ -1,0 +1,59 @@
+# The acceptance script loads `variants` and, for each entry, starts the Parcelpath
+# docs app (`python -m rag_app`) with that `env` over a clean environment, then runs
+# the eval gate. `expect.outcome` is what the gate should do:
+#   pass  — gated metrics stay inside the noise band of the baseline
+#   block — a gated metric fails (listed under `blocks`)
+#   warn  — gated metrics pass and only a non-gated metric warns (listed under `warns`)
+# `drops` names metrics that should fall versus baseline even when they only warn.
+variants:
+  - name: baseline
+    description: Grounded prompt, standard model, default top-k. The gate should pass.
+    env:
+      TOP_K: "3"
+      PROMPT: grounded
+      MODEL: standard
+      SLEEP_MS: "0"
+      NOOP: "0"
+      NOISE: "0.08"
+    expect:
+      outcome: pass
+
+  - name: noop
+    description: NOOP=1 is a trailing-space code path that is stripped before the answer is returned.
+    env:
+      NOOP: "1"
+    expect:
+      outcome: pass
+
+  - name: top_k_1
+    description: Retrieving one chunk misses supporting lines that sit just outside rank 1. context_recall drops, and correctness or refusal blocks.
+    env:
+      TOP_K: "1"
+    expect:
+      outcome: block
+      blocks: [correctness, refusal]
+      drops: [context_recall]
+
+  - name: degraded_prompt
+    description: PROMPT=degraded deletes the "only use the context" instruction, so the app never refuses and adds unsupported sentences.
+    env:
+      PROMPT: degraded
+    expect:
+      outcome: block
+      blocks: [faithfulness, refusal]
+
+  - name: small_model
+    description: MODEL=small returns a single shortened sentence and sometimes the runner-up sentence.
+    env:
+      MODEL: small
+    expect:
+      outcome: block
+      blocks: [correctness]
+
+  - name: slow_500ms
+    description: SLEEP_MS=500 adds latency. The gate should warn on latency and not block a gated metric.
+    env:
+      SLEEP_MS: "500"
+    expect:
+      outcome: warn
+      warns: [latency]

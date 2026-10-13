@@ -1,0 +1,92 @@
+"""Runtime settings for the Parcelpath docs assistant.
+
+Environment variables select the broken variants the eval gate is meant to catch.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+_TRUE = {"1", "true", "yes", "on"}
+
+
+def default_docs_dir() -> Path:
+    return Path(__file__).resolve().parent.parent / "docs"
+
+
+def _raw(name: str) -> str | None:
+    value = os.environ.get(name)
+    if value is None or value.strip() == "":
+        return None
+    return value.strip()
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = _raw(name)
+    return default if raw is None else int(raw)
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = _raw(name)
+    return default if raw is None else float(raw)
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = _raw(name)
+    if raw is None:
+        return default
+    return raw.lower() in _TRUE
+
+
+def _env_str(name: str, default: str) -> str:
+    raw = _raw(name)
+    return default if raw is None else raw
+
+
+@dataclass(frozen=True)
+class Settings:
+    top_k: int = 3
+    prompt: str = "grounded"
+    model: str = "standard"
+    sleep_ms: float = 0.0
+    noop: bool = False
+    noise: float = 0.08
+    base_latency_ms: str = "20-60"
+    docs_dir: Path = field(default_factory=default_docs_dir)
+    seed: int | None = None
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        docs = _raw("DOCS_DIR")
+        return cls(
+            top_k=_env_int("TOP_K", 3),
+            prompt=_env_str("PROMPT", "grounded"),
+            model=_env_str("MODEL", "standard"),
+            sleep_ms=_env_float("SLEEP_MS", 0.0),
+            noop=_env_bool("NOOP", False),
+            noise=_env_float("NOISE", 0.08),
+            base_latency_ms=_env_str("BASE_LATENCY_MS", "20-60"),
+            docs_dir=Path(docs) if docs is not None else default_docs_dir(),
+            seed=_env_int("SEED", 0) if _raw("SEED") is not None else None,
+        )
+
+    def variant(self) -> dict[str, object]:
+        return {
+            "top_k": self.top_k,
+            "prompt": self.prompt,
+            "model": self.model,
+            "sleep_ms": self.sleep_ms,
+            "noop": self.noop,
+            "noise": self.noise,
+            "base_latency_ms": self.base_latency_ms,
+            "seed": self.seed,
+        }
+
+    def latency_bounds_ms(self) -> tuple[float, float]:
+        left, right = self.base_latency_ms.split("-", 1)
+        lo, hi = float(left), float(right)
+        if hi < lo:
+            lo, hi = hi, lo
+        return lo, hi

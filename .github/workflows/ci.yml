@@ -19,6 +19,6 @@ jobs:
       - name: mypy
         run: uv run mypy
       - name: pytest (non-live)
-        run: uv run pytest core/tests demos/rag_app/tests -q
+        run: uv run pytest -q
       - name: acceptance (demo app + broken variants, offline judges)
         run: uv run python demos/acceptance.py --quick
