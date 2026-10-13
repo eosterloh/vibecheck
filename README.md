@@ -12,7 +12,8 @@ Code uses neutral identifiers: the package is `evalcore`, the CLI is `evalbot`, 
 
 - **`evalbot init`** reads your docs (md, txt, html, pdf) plus a few real user questions. It writes
   `.evals/suite.yaml`: 30 to 60 cases mixing answerable questions with a reference answer, paraphrases of
-  your seeds, and out-of-scope questions the app should decline.
+  your seeds, two-part questions that need facts from two different doc sections, and out-of-scope
+  questions the app should decline.
 - **`evalbot baseline`** runs the suite 3 times against `main`. It stores per-case scores and two noise
   numbers per metric: run-to-run SD and judge self-disagreement.
 - **`evalbot check`** (or `run` + `compare`) runs the suite against a PR build and gates it with a
@@ -22,8 +23,9 @@ Code uses neutral identifiers: the package is `evalcore`, the CLI is `evalbot`, 
 - **`evalbot import-openai`** converts OpenAI Evals (live API or an exported JSON file) into a suite
   plus `MIGRATION_REPORT.md`. Prompt-only evals keep running as a `model_prompt` target.
 
-Metrics: `faithfulness`, `correctness`, `refusal` (gated by default), `context_recall`, `assertions`,
-`latency` (p95; warn-only) and any custom graders brought in by the importer.
+Metrics: `faithfulness`, `correctness`, `refusal` (gated by default), `context_recall` (gated when the
+endpoint returns its retrieved contexts), `assertions`, `latency` (p95; warn-only) and any custom graders
+brought in by the importer.
 
 Exit codes: `0` pass, `1` fail, `2` warn (with `--fail-on warn`), `3` infra error.
 
@@ -90,7 +92,7 @@ target:
   answer_path: $.answer
   contexts_path: $.sources[*].text
 metrics: [faithfulness, correctness, refusal, context_recall, latency]
-gate: { min_effect: 0.03, gated: [faithfulness, correctness, refusal], baseline_runs: 3 }
+gate: { min_effect: 0.03, gated: [faithfulness, correctness, refusal, context_recall], baseline_runs: 3 }
 judge: { model: default, samples: 2, prompts: v1 }
 cases:
   - id: refund-window-annual
