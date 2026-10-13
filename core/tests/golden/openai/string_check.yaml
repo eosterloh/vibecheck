@@ -1,0 +1,109 @@
+version: 1
+name: city-answers
+target:
+  kind: model_prompt
+  model: gpt-4o-mini
+  input_messages:
+  - role: user
+    content: '{{ input }}'
+metrics:
+- assertions
+gate:
+  min_effect: 0.03
+  gated:
+  - assertions
+  baseline_runs: 3
+judge:
+  model: default
+  samples: 2
+  prompts: v1
+cases:
+- id: c1
+  input: What is the capital of France?
+  reference: Paris
+  assert:
+  - type: equals
+    value: Paris
+    metric: fuzzy_match
+    name: exact_city
+  - type: not_equals
+    value: Lyon
+    metric: fuzzy_match
+    name: not_the_distractor
+  - type: contains
+    value: Paris
+    metric: fuzzy_match
+    name: mentions_city
+  - type: contains_ci
+    value: Paris
+    metric: fuzzy_match
+    name: mentions_city_ci
+  - type: equals
+    value: Paris
+    metric: fuzzy_match
+    name: json_city
+  origin: imported
+  vars:
+    id: c1
+    question: What is the capital of France?
+    ideal: Paris
+    forbidden: Lyon
+  tags:
+  - openai
+- id: c2
+  input: What is the capital of Japan?
+  reference: Tokyo
+  assert:
+  - type: equals
+    value: Tokyo
+    metric: fuzzy_match
+    name: exact_city
+  - type: not_equals
+    value: Osaka
+    metric: fuzzy_match
+    name: not_the_distractor
+  - type: contains
+    value: Tokyo
+    metric: fuzzy_match
+    name: mentions_city
+  - type: contains_ci
+    value: Tokyo
+    metric: fuzzy_match
+    name: mentions_city_ci
+  - type: equals
+    value: Tokyo
+    metric: fuzzy_match
+    name: json_city
+  origin: imported
+  vars:
+    id: c2
+    question: What is the capital of Japan?
+    ideal: Tokyo
+    forbidden: Osaka
+  tags:
+  - openai
+meta:
+  imported_from: openai
+  eval_id: eval_city_answers
+  imported: '2026-10-13'
+x-openai:
+  eval_id: eval_city_answers
+  data_source_config:
+    type: custom
+    item_schema:
+      type: object
+      properties:
+        question:
+          type: string
+        ideal:
+          type: string
+        forbidden:
+          type: string
+      required:
+      - question
+      - ideal
+    include_sample_schema: true
+  unmapped: []
+  metadata:
+    owner: geo
+  created_at: 1750000000

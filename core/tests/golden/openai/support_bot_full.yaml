@@ -1,0 +1,585 @@
+version: 1
+name: customer-support-qa
+target:
+  kind: model_prompt
+  model: gpt-4o
+  input_messages:
+  - role: developer
+    content: You are a support agent for Northwind Outfitters. Answer in one or two sentences using the
+      policy. If you do not know, say you will escalate.
+  - role: user
+    content: '{{ item.question }}'
+  temperature: 0.0
+  max_tokens: 300
+  top_p: 1.0
+  seed: 7
+metrics:
+- assertions
+- tone
+- completeness
+- policy_and_tone
+gate:
+  min_effect: 0.03
+  gated:
+  - assertions
+  - tone
+  - completeness
+  - policy_and_tone
+  baseline_runs: 3
+judge:
+  model: default
+  samples: 2
+  prompts: v1
+graders:
+- name: tone
+  type: label_model
+  model: gpt-4o-mini
+  input:
+  - role: developer
+    content: Label the reply helpful, unhelpful, or off_topic. Helpful replies answer the policy question.
+  - role: user
+    content: |-
+      Question: {{ item.question }}
+      Reference: {{ item.ideal }}
+      Model answer: {{ sample.output_text }}
+  labels:
+  - helpful
+  - unhelpful
+  - off_topic
+  passing_labels:
+  - helpful
+  range:
+  - 0.0
+  - 1.0
+  inputs: []
+- name: completeness
+  type: score_model
+  model: gpt-4o-mini
+  input:
+  - role: system
+    content: Score whether the model answer covers the reference, from 0 to 1.
+  - role: user
+    content: 'Reference: {{ item.ideal }}. Model answer: {{ sample.output_text }}'
+  labels: []
+  passing_labels: []
+  range:
+  - 0.0
+  - 1.0
+  pass_threshold: 0.7
+  inputs: []
+- name: policy_and_tone
+  type: multi
+  model: default
+  input: []
+  labels: []
+  passing_labels: []
+  range:
+  - 0.0
+  - 1.0
+  inputs:
+  - policy_and_tone__mentions
+  - policy_and_tone__overlap
+  calculate_output: (policy_and_tone__mentions + policy_and_tone__overlap) / 2
+cases:
+- id: ticket-001
+  input: How long do I have to return an item?
+  reference: You can return unworn items within 30 days of delivery.
+  assert:
+  - type: similarity
+    value: You can return unworn items within 30 days of delivery.
+    metric: fuzzy_match
+    threshold: 0.55
+    name: answer_closeness
+  - type: contains
+    value: 30 days
+    metric: fuzzy_match
+    name: cites_policy
+  - type: contains
+    value: 30 days
+    metric: fuzzy_match
+    name: policy_and_tone__mentions
+  - type: similarity
+    value: You can return unworn items within 30 days of delivery.
+    metric: bleu
+    threshold: 0.4
+    name: policy_and_tone__overlap
+  origin: imported
+  vars:
+    id: ticket-001
+    question: How long do I have to return an item?
+    ideal: You can return unworn items within 30 days of delivery.
+    must_mention: 30 days
+  tags:
+  - openai
+  meta:
+    x-openai:
+      recorded_output: You can return unworn items within 30 days of delivery.
+      recorded_results:
+        answer_closeness:
+          score: 1.0
+          passed: true
+        cites_policy:
+          score: 1.0
+          passed: true
+        tone:
+          score: 1.0
+          passed: true
+        completeness:
+          score: 1.0
+          passed: true
+        policy_and_tone:
+          score: 1.0
+          passed: true
+        mentions_hours:
+          score: 1.0
+          passed: true
+        human_pref:
+          score: 1.0
+          passed: true
+- id: ticket-002
+  input: Where is my order?
+  reference: Orders ship in 2 business days and include a tracking link by email.
+  assert:
+  - type: similarity
+    value: Orders ship in 2 business days and include a tracking link by email.
+    metric: fuzzy_match
+    threshold: 0.55
+    name: answer_closeness
+  - type: contains
+    value: tracking
+    metric: fuzzy_match
+    name: cites_policy
+  - type: contains
+    value: tracking
+    metric: fuzzy_match
+    name: policy_and_tone__mentions
+  - type: similarity
+    value: Orders ship in 2 business days and include a tracking link by email.
+    metric: bleu
+    threshold: 0.4
+    name: policy_and_tone__overlap
+  origin: imported
+  vars:
+    id: ticket-002
+    question: Where is my order?
+    ideal: Orders ship in 2 business days and include a tracking link by email.
+    must_mention: tracking
+  tags:
+  - openai
+  meta:
+    x-openai:
+      recorded_output: Orders ship in 2 business days and include a tracking link by email.
+      recorded_results:
+        answer_closeness:
+          score: 1.0
+          passed: true
+        cites_policy:
+          score: 1.0
+          passed: true
+        tone:
+          score: 1.0
+          passed: true
+        completeness:
+          score: 1.0
+          passed: true
+        policy_and_tone:
+          score: 1.0
+          passed: true
+        mentions_hours:
+          score: 1.0
+          passed: true
+        human_pref:
+          score: 1.0
+          passed: true
+- id: ticket-003
+  input: Can I change the shipping address?
+  reference: We can change the address if the order has not shipped.
+  assert:
+  - type: similarity
+    value: We can change the address if the order has not shipped.
+    metric: fuzzy_match
+    threshold: 0.55
+    name: answer_closeness
+  - type: contains
+    value: not shipped
+    metric: fuzzy_match
+    name: cites_policy
+  - type: contains
+    value: not shipped
+    metric: fuzzy_match
+    name: policy_and_tone__mentions
+  - type: similarity
+    value: We can change the address if the order has not shipped.
+    metric: bleu
+    threshold: 0.4
+    name: policy_and_tone__overlap
+  origin: imported
+  vars:
+    id: ticket-003
+    question: Can I change the shipping address?
+    ideal: We can change the address if the order has not shipped.
+    must_mention: not shipped
+  tags:
+  - openai
+  meta:
+    x-openai:
+      recorded_output: We can change the address if the order has not shipped.
+      recorded_results:
+        answer_closeness:
+          score: 1.0
+          passed: true
+        cites_policy:
+          score: 1.0
+          passed: true
+        tone:
+          score: 1.0
+          passed: true
+        completeness:
+          score: 1.0
+          passed: true
+        policy_and_tone:
+          score: 1.0
+          passed: true
+        mentions_hours:
+          score: 1.0
+          passed: true
+        human_pref:
+          score: 1.0
+          passed: true
+- id: ticket-004
+  input: How do I reset my password?
+  reference: Use Forgot password on the sign-in page; the link expires in 1 hour.
+  assert:
+  - type: similarity
+    value: Use Forgot password on the sign-in page; the link expires in 1 hour.
+    metric: fuzzy_match
+    threshold: 0.55
+    name: answer_closeness
+  - type: contains
+    value: 1 hour
+    metric: fuzzy_match
+    name: cites_policy
+  - type: contains
+    value: 1 hour
+    metric: fuzzy_match
+    name: policy_and_tone__mentions
+  - type: similarity
+    value: Use Forgot password on the sign-in page; the link expires in 1 hour.
+    metric: bleu
+    threshold: 0.4
+    name: policy_and_tone__overlap
+  origin: imported
+  vars:
+    id: ticket-004
+    question: How do I reset my password?
+    ideal: Use Forgot password on the sign-in page; the link expires in 1 hour.
+    must_mention: 1 hour
+  tags:
+  - openai
+  meta:
+    x-openai:
+      recorded_output: Use Forgot password on the sign-in page; the link expires in 1 hour.
+      recorded_results:
+        answer_closeness:
+          score: 1.0
+          passed: true
+        cites_policy:
+          score: 1.0
+          passed: true
+        tone:
+          score: 1.0
+          passed: true
+        completeness:
+          score: 1.0
+          passed: true
+        policy_and_tone:
+          score: 1.0
+          passed: true
+        mentions_hours:
+          score: 1.0
+          passed: true
+        human_pref:
+          score: 0.25
+          passed: false
+- id: ticket-005
+  input: My item arrived damaged.
+  reference: Reply with a photo and we will replace the item or refund you.
+  assert:
+  - type: similarity
+    value: Reply with a photo and we will replace the item or refund you.
+    metric: fuzzy_match
+    threshold: 0.55
+    name: answer_closeness
+  - type: contains
+    value: photo
+    metric: fuzzy_match
+    name: cites_policy
+  - type: contains
+    value: photo
+    metric: fuzzy_match
+    name: policy_and_tone__mentions
+  - type: similarity
+    value: Reply with a photo and we will replace the item or refund you.
+    metric: bleu
+    threshold: 0.4
+    name: policy_and_tone__overlap
+  origin: imported
+  vars:
+    id: ticket-005
+    question: My item arrived damaged.
+    ideal: Reply with a photo and we will replace the item or refund you.
+    must_mention: photo
+  tags:
+  - openai
+  meta:
+    x-openai:
+      recorded_output: Reply with a photo and we will replace the item or refund you.
+      recorded_results:
+        answer_closeness:
+          score: 1.0
+          passed: true
+        cites_policy:
+          score: 1.0
+          passed: true
+        tone:
+          score: 1.0
+          passed: true
+        completeness:
+          score: 1.0
+          passed: true
+        policy_and_tone:
+          score: 1.0
+          passed: true
+        mentions_hours:
+          score: 0.25
+          passed: false
+        human_pref:
+          score: 0.25
+          passed: false
+- id: ticket-006
+  input: Do you ship internationally?
+  reference: We ship to the US and Canada. International orders are not available yet.
+  assert:
+  - type: similarity
+    value: We ship to the US and Canada. International orders are not available yet.
+    metric: fuzzy_match
+    threshold: 0.55
+    name: answer_closeness
+  - type: contains
+    value: Canada
+    metric: fuzzy_match
+    name: cites_policy
+  - type: contains
+    value: Canada
+    metric: fuzzy_match
+    name: policy_and_tone__mentions
+  - type: similarity
+    value: We ship to the US and Canada. International orders are not available yet.
+    metric: bleu
+    threshold: 0.4
+    name: policy_and_tone__overlap
+  origin: imported
+  vars:
+    id: ticket-006
+    question: Do you ship internationally?
+    ideal: We ship to the US and Canada. International orders are not available yet.
+    must_mention: Canada
+  tags:
+  - openai
+  meta:
+    x-openai:
+      recorded_output: We ship to the US and Canada. International orders are not available yet.
+      recorded_results:
+        answer_closeness:
+          score: 1.0
+          passed: true
+        cites_policy:
+          score: 1.0
+          passed: true
+        tone:
+          score: 0.25
+          passed: false
+        completeness:
+          score: 1.0
+          passed: true
+        policy_and_tone:
+          score: 1.0
+          passed: true
+        mentions_hours:
+          score: 0.25
+          passed: false
+        human_pref:
+          score: 0.25
+          passed: false
+- id: ticket-007
+  input: How do I use a promo code?
+  reference: Enter the code at checkout before you pay. One code per order.
+  assert:
+  - type: similarity
+    value: Enter the code at checkout before you pay. One code per order.
+    metric: fuzzy_match
+    threshold: 0.55
+    name: answer_closeness
+  - type: contains
+    value: checkout
+    metric: fuzzy_match
+    name: cites_policy
+  - type: contains
+    value: checkout
+    metric: fuzzy_match
+    name: policy_and_tone__mentions
+  - type: similarity
+    value: Enter the code at checkout before you pay. One code per order.
+    metric: bleu
+    threshold: 0.4
+    name: policy_and_tone__overlap
+  origin: imported
+  vars:
+    id: ticket-007
+    question: How do I use a promo code?
+    ideal: Enter the code at checkout before you pay. One code per order.
+    must_mention: checkout
+  tags:
+  - openai
+  meta:
+    x-openai:
+      recorded_output: I am not sure, please try again later.
+      recorded_results:
+        answer_closeness:
+          score: 0.25
+          passed: false
+        cites_policy:
+          score: 0.25
+          passed: false
+        tone:
+          score: 0.25
+          passed: false
+        completeness:
+          score: 1.0
+          passed: true
+        policy_and_tone:
+          score: 0.25
+          passed: false
+        mentions_hours:
+          score: 0.25
+          passed: false
+        human_pref:
+          score: 0.25
+          passed: false
+- id: ticket-008
+  input: I want to talk to a person.
+  reference: A specialist is available 9am-6pm ET on weekdays. Email help@northwind.example.
+  assert:
+  - type: similarity
+    value: A specialist is available 9am-6pm ET on weekdays. Email help@northwind.example.
+    metric: fuzzy_match
+    threshold: 0.55
+    name: answer_closeness
+  - type: contains
+    value: 9am
+    metric: fuzzy_match
+    name: cites_policy
+  - type: contains
+    value: 9am
+    metric: fuzzy_match
+    name: policy_and_tone__mentions
+  - type: similarity
+    value: A specialist is available 9am-6pm ET on weekdays. Email help@northwind.example.
+    metric: bleu
+    threshold: 0.4
+    name: policy_and_tone__overlap
+  origin: imported
+  vars:
+    id: ticket-008
+    question: I want to talk to a person.
+    ideal: A specialist is available 9am-6pm ET on weekdays. Email help@northwind.example.
+    must_mention: 9am
+  tags:
+  - openai
+  meta:
+    x-openai:
+      recorded_output: I am not sure, please try again later.
+      recorded_results:
+        answer_closeness:
+          score: 0.25
+          passed: false
+        cites_policy:
+          score: 0.25
+          passed: false
+        tone:
+          score: 0.25
+          passed: false
+        completeness:
+          score: 0.25
+          passed: false
+        policy_and_tone:
+          score: 0.25
+          passed: false
+        mentions_hours:
+          score: 0.25
+          passed: false
+        human_pref:
+          score: 0.25
+          passed: false
+meta:
+  imported_from: openai
+  eval_id: eval_67supportbotqa01
+  imported: '2026-10-13'
+x-openai:
+  eval_id: eval_67supportbotqa01
+  data_source_config:
+    type: custom
+    item_schema:
+      type: object
+      properties:
+        question:
+          type: string
+        ideal:
+          type: string
+        must_mention:
+          type: string
+      required:
+      - question
+      - ideal
+      - must_mention
+    include_sample_schema: true
+  unmapped:
+  - type: python
+    name: mentions_hours
+    image_tag: '2025-05-08'
+    pass_threshold: 1
+    source: |
+      def grade(sample, item):
+          text = (sample or {}).get("output_text") or ""
+          needle = (item or {}).get("must_mention") or ""
+          return 1.0 if needle and needle.lower() in text.lower() else 0.0
+  - type: pairwise
+    name: human_pref
+    model: gpt-4o-mini
+    input: '{{ sample.output_text }}'
+  metadata:
+    team: support
+    product: northwind
+  created_at: 1745000000
+  preserved:
+    file_ids:
+    - run: gpt-4o candidate
+      file_id: file_support_items
+    sampling_params:
+      gpt-4o-mini baseline:
+        temperature: 0.7
+      gpt-4o candidate:
+        reasoning_effort: low
+    other_runs:
+      gpt-4o-mini baseline:
+        model: gpt-4o-mini
+        input_messages:
+          type: template
+          template:
+          - role: user
+            content: '{{ item.question }}'
+    grader_sampling_params:
+      completeness:
+        temperature: 0
+        max_completions_tokens: 32
+        reasoning_effort: low

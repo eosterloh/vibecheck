@@ -1,0 +1,84 @@
+{
+  "eval": {
+    "id": "eval_city_answers",
+    "object": "eval",
+    "name": "City answers",
+    "created_at": 1750000000,
+    "metadata": {
+      "owner": "geo"
+    },
+    "data_source_config": {
+      "type": "custom",
+      "item_schema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "ideal": {
+            "type": "string"
+          },
+          "forbidden": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "ideal"
+        ]
+      },
+      "include_sample_schema": true
+    },
+    "testing_criteria": [
+      {
+        "type": "string_check",
+        "name": "exact_city",
+        "input": "{{ sample.output_text }}",
+        "operation": "eq",
+        "reference": "{{ item.ideal }}"
+      },
+      {
+        "type": "string_check",
+        "name": "not_the_distractor",
+        "input": "{{ sample.output_text }}",
+        "operation": "ne",
+        "reference": "{{ item.forbidden }}"
+      },
+      {
+        "type": "string_check",
+        "name": "mentions_city",
+        "input": "{{ sample.output_text }}",
+        "operation": "like",
+        "reference": "{{ item.ideal }}"
+      },
+      {
+        "type": "string_check",
+        "name": "mentions_city_ci",
+        "input": "{{ sample.output_text }}",
+        "operation": "ilike",
+        "reference": "{{ item.ideal }}"
+      },
+      {
+        "type": "string_check",
+        "name": "json_city",
+        "input": "{{ sample.output_json.city }}",
+        "operation": "eq",
+        "reference": "{{ item.ideal }}"
+      }
+    ]
+  },
+  "items": [
+    {
+      "id": "c1",
+      "question": "What is the capital of France?",
+      "ideal": "Paris",
+      "forbidden": "Lyon"
+    },
+    {
+      "id": "c2",
+      "question": "What is the capital of Japan?",
+      "ideal": "Tokyo",
+      "forbidden": "Osaka"
+    }
+  ]
+}

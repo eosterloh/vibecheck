@@ -1,0 +1,72 @@
+{
+  "eval": {
+    "id": "eval_contact_fields",
+    "object": "eval",
+    "name": "Contact fields",
+    "created_at": 1750000000,
+    "metadata": {
+      "owner": "crm"
+    },
+    "data_source_config": {
+      "type": "custom",
+      "item_schema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "name",
+          "email"
+        ]
+      },
+      "include_sample_schema": true
+    },
+    "testing_criteria": [
+      {
+        "type": "multi",
+        "name": "field_match",
+        "calculate_output": "(name + email) / 2",
+        "graders": {
+          "name": {
+            "name": "name_grader",
+            "type": "text_similarity",
+            "input": "{{ sample.output_json.name }}",
+            "reference": "{{ item.name }}",
+            "evaluation_metric": "fuzzy_match",
+            "pass_threshold": 0.9
+          },
+          "email": {
+            "name": "email_grader",
+            "type": "string_check",
+            "input": "{{ sample.output_text }}",
+            "reference": "{{ item.email }}",
+            "operation": "eq"
+          }
+        }
+      }
+    ]
+  },
+  "items": [
+    {
+      "id": "m1",
+      "question": "Extract the contact.",
+      "name": "Ada Lovelace",
+      "email": "ada@analytical.example"
+    },
+    {
+      "id": "m2",
+      "question": "Extract the contact.",
+      "name": "Grace Hopper",
+      "email": "grace@navy.example"
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "eval": {
+    "id": "eval_sentiment_labels",
+    "object": "eval",
+    "name": "Sentiment labels",
+    "created_at": 1750000000,
+    "metadata": {
+      "owner": "nlp"
+    },
+    "data_source_config": {
+      "type": "custom",
+      "item_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "label"
+        ]
+      },
+      "include_sample_schema": true
+    },
+    "testing_criteria": [
+      {
+        "type": "label_model",
+        "name": "sentiment",
+        "model": "gpt-4o-mini",
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": {
+              "type": "input_text",
+              "text": "Classify the statement as positive, neutral, or negative. Reply with one label."
+            }
+          },
+          {
+            "role": "user",
+            "content": "Statement: {{ item.text }}\nModel answer: {{ sample.output_text }}"
+          }
+        ],
+        "labels": [
+          "positive",
+          "neutral",
+          "negative"
+        ],
+        "passing_labels": [
+          "positive"
+        ]
+      }
+    ]
+  },
+  "items": [
+    {
+      "id": "s1",
+      "text": "The jacket arrived early and fits well.",
+      "label": "positive"
+    },
+    {
+      "id": "s2",
+      "text": "The package was delayed by a week.",
+      "label": "negative"
+    },
+    {
+      "id": "s3",
+      "text": "I updated my shipping address yesterday.",
+      "label": "neutral"
+    }
+  ]
+}

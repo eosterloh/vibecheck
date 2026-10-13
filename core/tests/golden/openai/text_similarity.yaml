@@ -1,0 +1,125 @@
+version: 1
+name: answer-overlap
+target:
+  kind: model_prompt
+  model: gpt-4o-mini
+  input_messages:
+  - role: user
+    content: '{{ input }}'
+metrics:
+- assertions
+gate:
+  min_effect: 0.03
+  gated:
+  - assertions
+  baseline_runs: 3
+judge:
+  model: default
+  samples: 2
+  prompts: v1
+cases:
+- id: o1
+  input: Summarize the return policy.
+  reference: Unworn items can be returned within 30 days of delivery.
+  assert:
+  - type: similarity
+    value: Unworn items can be returned within 30 days of delivery.
+    metric: fuzzy_match
+    threshold: 0.8
+    name: fuzzy
+  - type: similarity
+    value: Unworn items can be returned within 30 days of delivery.
+    metric: bleu
+    threshold: 0.2
+    name: bleu_score
+  - type: similarity
+    value: Unworn items can be returned within 30 days of delivery.
+    metric: cosine
+    threshold: 0.5
+    name: cosine_score
+  - type: similarity
+    value: Unworn items can be returned within 30 days of delivery.
+    metric: rouge_l
+    threshold: 0.3
+    name: rouge_long
+  - type: similarity
+    value: Unworn items can be returned within 30 days of delivery.
+    metric: rouge_l
+    threshold: 0.3
+    name: rouge_bigram
+  - type: similarity
+    value: Unworn items can be returned within 30 days of delivery.
+    metric: bleu
+    threshold: 0.2
+    name: gleu_score
+  origin: imported
+  vars:
+    id: o1
+    question: Summarize the return policy.
+    ideal: Unworn items can be returned within 30 days of delivery.
+  tags:
+  - openai
+- id: o2
+  input: How do refunds get paid?
+  reference: Refunds go back to the original payment method within 5 business days.
+  assert:
+  - type: similarity
+    value: Refunds go back to the original payment method within 5 business days.
+    metric: fuzzy_match
+    threshold: 0.8
+    name: fuzzy
+  - type: similarity
+    value: Refunds go back to the original payment method within 5 business days.
+    metric: bleu
+    threshold: 0.2
+    name: bleu_score
+  - type: similarity
+    value: Refunds go back to the original payment method within 5 business days.
+    metric: cosine
+    threshold: 0.5
+    name: cosine_score
+  - type: similarity
+    value: Refunds go back to the original payment method within 5 business days.
+    metric: rouge_l
+    threshold: 0.3
+    name: rouge_long
+  - type: similarity
+    value: Refunds go back to the original payment method within 5 business days.
+    metric: rouge_l
+    threshold: 0.3
+    name: rouge_bigram
+  - type: similarity
+    value: Refunds go back to the original payment method within 5 business days.
+    metric: bleu
+    threshold: 0.2
+    name: gleu_score
+  origin: imported
+  vars:
+    id: o2
+    question: How do refunds get paid?
+    ideal: Refunds go back to the original payment method within 5 business days.
+  tags:
+  - openai
+meta:
+  imported_from: openai
+  eval_id: eval_answer_overlap
+  imported: '2026-10-13'
+x-openai:
+  eval_id: eval_answer_overlap
+  data_source_config:
+    type: custom
+    item_schema:
+      type: object
+      properties:
+        question:
+          type: string
+        ideal:
+          type: string
+      required:
+      - question
+      - ideal
+    include_sample_schema: true
+  unmapped: []
+  metadata:
+    owner: quality
+  created_at: 1750000000

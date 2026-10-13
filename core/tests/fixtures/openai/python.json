@@ -1,0 +1,51 @@
+{
+  "eval": {
+    "id": "eval_sku_mentions",
+    "object": "eval",
+    "name": "SKU mentions",
+    "created_at": 1750000000,
+    "metadata": {
+      "owner": "catalog"
+    },
+    "data_source_config": {
+      "type": "custom",
+      "item_schema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "sku"
+        ]
+      },
+      "include_sample_schema": true
+    },
+    "testing_criteria": [
+      {
+        "type": "python",
+        "name": "mentions_sku",
+        "image_tag": "2025-05-08",
+        "pass_threshold": 1,
+        "source": "def grade(sample, item):\n    text = (sample or {}).get(\"output_text\") or \"\"\n    sku = (item or {}).get(\"sku\") or \"\"\n    return 1.0 if sku and sku in text else 0.0\n"
+      }
+    ]
+  },
+  "items": [
+    {
+      "id": "p1",
+      "question": "Is the red kettle in stock?",
+      "sku": "KET-RED-1"
+    },
+    {
+      "id": "p2",
+      "question": "Do you have the wool blanket?",
+      "sku": "BLK-WOL-2"
+    }
+  ]
+}

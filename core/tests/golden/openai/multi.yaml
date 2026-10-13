@@ -1,0 +1,104 @@
+version: 1
+name: contact-fields
+target:
+  kind: model_prompt
+  model: gpt-4o-mini
+  input_messages:
+  - role: user
+    content: '{{ input }}'
+metrics:
+- assertions
+- field_match
+gate:
+  min_effect: 0.03
+  gated:
+  - assertions
+  - field_match
+  baseline_runs: 3
+judge:
+  model: default
+  samples: 2
+  prompts: v1
+graders:
+- name: field_match
+  type: multi
+  model: default
+  input: []
+  labels: []
+  passing_labels: []
+  range:
+  - 0.0
+  - 1.0
+  inputs:
+  - field_match__name
+  - field_match__email
+  calculate_output: (field_match__name + field_match__email) / 2
+cases:
+- id: m1
+  input: Extract the contact.
+  reference: Ada Lovelace
+  assert:
+  - type: similarity
+    value: Ada Lovelace
+    metric: fuzzy_match
+    threshold: 0.9
+    name: field_match__name
+  - type: equals
+    value: ada@analytical.example
+    metric: fuzzy_match
+    name: field_match__email
+  origin: imported
+  vars:
+    id: m1
+    question: Extract the contact.
+    name: Ada Lovelace
+    email: ada@analytical.example
+  tags:
+  - openai
+- id: m2
+  input: Extract the contact.
+  reference: Grace Hopper
+  assert:
+  - type: similarity
+    value: Grace Hopper
+    metric: fuzzy_match
+    threshold: 0.9
+    name: field_match__name
+  - type: equals
+    value: grace@navy.example
+    metric: fuzzy_match
+    name: field_match__email
+  origin: imported
+  vars:
+    id: m2
+    question: Extract the contact.
+    name: Grace Hopper
+    email: grace@navy.example
+  tags:
+  - openai
+meta:
+  imported_from: openai
+  eval_id: eval_contact_fields
+  imported: '2026-10-13'
+x-openai:
+  eval_id: eval_contact_fields
+  data_source_config:
+    type: custom
+    item_schema:
+      type: object
+      properties:
+        question:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+      required:
+      - question
+      - name
+      - email
+    include_sample_schema: true
+  unmapped: []
+  metadata:
+    owner: crm
+  created_at: 1750000000

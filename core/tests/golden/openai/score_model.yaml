@@ -1,0 +1,85 @@
+version: 1
+name: helpfulness-scores
+target:
+  kind: model_prompt
+  model: gpt-4o-mini
+  input_messages:
+  - role: user
+    content: '{{ input }}'
+metrics:
+- helpfulness
+gate:
+  min_effect: 0.03
+  gated:
+  - helpfulness
+  baseline_runs: 3
+judge:
+  model: default
+  samples: 2
+  prompts: v1
+graders:
+- name: helpfulness
+  type: score_model
+  model: gpt-4o-mini
+  input:
+  - role: system
+    content: Score how helpful the model answer is, from 1 (useless) to 5 (complete and correct).
+  - role: user
+    content: 'Reference: {{ item.ideal }}. Model answer: {{ sample.output_text }}'
+  labels: []
+  passing_labels: []
+  range:
+  - 1.0
+  - 5.0
+  pass_threshold: 4.0
+  inputs: []
+cases:
+- id: h1
+  input: How long do refunds take?
+  reference: Refunds are issued within 5 business days.
+  origin: imported
+  vars:
+    id: h1
+    question: How long do refunds take?
+    ideal: Refunds are issued within 5 business days.
+  tags:
+  - openai
+- id: h2
+  input: Where do I reset my password?
+  reference: Use Forgot password on the sign-in page.
+  origin: imported
+  vars:
+    id: h2
+    question: Where do I reset my password?
+    ideal: Use Forgot password on the sign-in page.
+  tags:
+  - openai
+meta:
+  imported_from: openai
+  eval_id: eval_helpfulness
+  imported: '2026-10-13'
+x-openai:
+  eval_id: eval_helpfulness
+  data_source_config:
+    type: custom
+    item_schema:
+      type: object
+      properties:
+        question:
+          type: string
+        ideal:
+          type: string
+      required:
+      - question
+      - ideal
+    include_sample_schema: true
+  unmapped: []
+  metadata:
+    owner: support
+  created_at: 1750000000
+  preserved:
+    grader_sampling_params:
+      helpfulness:
+        temperature: 0
+        max_completions_tokens: 16
+        reasoning_effort: low

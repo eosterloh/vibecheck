@@ -1,0 +1,69 @@
+{
+  "eval": {
+    "id": "eval_helpfulness",
+    "object": "eval",
+    "name": "Helpfulness scores",
+    "created_at": 1750000000,
+    "metadata": {
+      "owner": "support"
+    },
+    "data_source_config": {
+      "type": "custom",
+      "item_schema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "ideal": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "ideal"
+        ]
+      },
+      "include_sample_schema": true
+    },
+    "testing_criteria": [
+      {
+        "type": "score_model",
+        "name": "helpfulness",
+        "model": "gpt-4o-mini",
+        "input": [
+          {
+            "role": "system",
+            "content": "Score how helpful the model answer is, from 1 (useless) to 5 (complete and correct)."
+          },
+          {
+            "role": "user",
+            "content": "Reference: {{ item.ideal }}. Model answer: {{ sample.output_text }}"
+          }
+        ],
+        "range": [
+          1,
+          5
+        ],
+        "pass_threshold": 4,
+        "sampling_params": {
+          "temperature": 0,
+          "max_completions_tokens": 16,
+          "reasoning_effort": "low"
+        }
+      }
+    ]
+  },
+  "items": [
+    {
+      "id": "h1",
+      "question": "How long do refunds take?",
+      "ideal": "Refunds are issued within 5 business days."
+    },
+    {
+      "id": "h2",
+      "question": "Where do I reset my password?",
+      "ideal": "Use Forgot password on the sign-in page."
+    }
+  ]
+}

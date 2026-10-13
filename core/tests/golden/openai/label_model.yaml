@@ -1,0 +1,94 @@
+version: 1
+name: sentiment-labels
+target:
+  kind: model_prompt
+  model: gpt-4o-mini
+  input_messages:
+  - role: user
+    content: '{{ input }}'
+metrics:
+- sentiment
+gate:
+  min_effect: 0.03
+  gated:
+  - sentiment
+  baseline_runs: 3
+judge:
+  model: default
+  samples: 2
+  prompts: v1
+graders:
+- name: sentiment
+  type: label_model
+  model: gpt-4o-mini
+  input:
+  - role: developer
+    content: Classify the statement as positive, neutral, or negative. Reply with one label.
+  - role: user
+    content: |-
+      Statement: {{ item.text }}
+      Model answer: {{ sample.output_text }}
+  labels:
+  - positive
+  - neutral
+  - negative
+  passing_labels:
+  - positive
+  range:
+  - 0.0
+  - 1.0
+  inputs: []
+cases:
+- id: s1
+  input: The jacket arrived early and fits well.
+  reference: positive
+  origin: imported
+  vars:
+    id: s1
+    text: The jacket arrived early and fits well.
+    label: positive
+  tags:
+  - openai
+- id: s2
+  input: The package was delayed by a week.
+  reference: negative
+  origin: imported
+  vars:
+    id: s2
+    text: The package was delayed by a week.
+    label: negative
+  tags:
+  - openai
+- id: s3
+  input: I updated my shipping address yesterday.
+  reference: neutral
+  origin: imported
+  vars:
+    id: s3
+    text: I updated my shipping address yesterday.
+    label: neutral
+  tags:
+  - openai
+meta:
+  imported_from: openai
+  eval_id: eval_sentiment_labels
+  imported: '2026-10-13'
+x-openai:
+  eval_id: eval_sentiment_labels
+  data_source_config:
+    type: custom
+    item_schema:
+      type: object
+      properties:
+        text:
+          type: string
+        label:
+          type: string
+      required:
+      - text
+      - label
+    include_sample_schema: true
+  unmapped: []
+  metadata:
+    owner: nlp
+  created_at: 1750000000

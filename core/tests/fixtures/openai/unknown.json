@@ -1,0 +1,50 @@
+{
+  "eval": {
+    "id": "eval_human_pref",
+    "object": "eval",
+    "name": "Human preference",
+    "created_at": 1750000000,
+    "metadata": {
+      "owner": "research"
+    },
+    "data_source_config": {
+      "type": "custom",
+      "item_schema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "ideal": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "ideal"
+        ]
+      },
+      "include_sample_schema": true
+    },
+    "testing_criteria": [
+      {
+        "type": "pairwise",
+        "name": "human_pref",
+        "model": "gpt-4o-mini",
+        "input": "{{ sample.output_text }}"
+      }
+    ]
+  },
+  "items": [
+    {
+      "id": "u1",
+      "question": "Which reply is more helpful?",
+      "ideal": "The shorter reply that cites the policy."
+    },
+    {
+      "id": "u2",
+      "question": "Which reply should we ship?",
+      "ideal": "The reply that offers a replacement."
+    }
+  ]
+}
