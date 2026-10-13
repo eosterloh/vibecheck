@@ -204,7 +204,8 @@ def main() -> int:
         "|---|---|---|---|---|",
         *[f"| {a} | {b} | {c} | {d} | {e} |" for a, b, c, d, e in rows],
         "",
-        f"Overall: {'all criteria met' if ok_all else 'criteria NOT met'}. Scorecards: `{cards.relative_to(ROOT)}/`.",
+        f"Overall: {'all criteria met' if ok_all else 'criteria NOT met'}. "
+        f"Scorecards: `{cards.relative_to(ROOT) if cards.is_relative_to(ROOT) else cards}/`.",
     ]
     (out / "ACCEPTANCE.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
