@@ -15,9 +15,19 @@ from .docs import Doc
 from .filter import dedup, embed_questions, quality_filter
 from .prompts import PROMPT_VERSION
 from .seeds import expand_seeds, out_of_scope
-from .synth import LLMSynth, OfflineSynth, QuestionSynth, RagasSynth, assign_ids, run_sync
+from .synth import (
+    LLMSynth,
+    OfflineSynth,
+    QuestionSynth,
+    RagasSynth,
+    assign_ids,
+    compose_multihop,
+    run_sync,
+)
 
 _SEED_ORIGINS = frozenset({"seed", "seed_paraphrase"})
+# Share of generated slots reserved for multi-hop questions (Ragas' default mix is ~50%).
+_MULTIHOP_FRACTION = 0.25
 
 
 @dataclass
@@ -62,7 +72,7 @@ def generate_cases(
     """Build a deterministic eval slice from docs and optional seed questions.
 
     ``n`` is clamped to 30–60. Seed cases are kept first, about ``oos_fraction`` of the
-    target are refusals, and the rest are synthesized with 2× over-generation before
+    target are refusals, and the rest are synthesized with 3× over-generation before
     dedupe, quality filtering, and round-robin balance by source path and origin.
     """
     started = time.perf_counter()
@@ -86,7 +96,7 @@ def generate_cases(
     n_seed = sum(1 for case in seed_cases if case.origin == "seed")
     n_para = sum(1 for case in seed_cases if case.origin == "seed_paraphrase")
     synth_target = max(0, n - n_oos - len(seed_cases))
-    overgen = synth_target * 2
+    overgen = synth_target * 3
 
     synth = _make_synth(resolved, gen_model)
     synthesized: list[Case] = []
@@ -101,6 +111,10 @@ def generate_cases(
     kept, quality_dropped = quality_filter(
         kept, {doc.id: doc for doc in docs}, synth_backend=resolved, model=gen_model, cost_sink=costs
     )
+    if resolved == "offline":
+        singles = [case for case in kept if case.origin == "generated"]
+        multi = compose_multihop(singles, round(synth_target * _MULTIHOP_FRACTION), random.Random(seed + 1))
+        kept = assign_ids([*kept, *multi])
     final = _select(kept, n, n_oos, random.Random(seed))
     if len(final) < n:
         notes.append(f"docs supported {len(final)} of {n} requested cases")
@@ -201,5 +215,11 @@ def _select(cases: list[Case], n: int, oos_target: int, rng: random.Random) -> l
     room = n - len(oos_pick)
     seed_pick = seeds[: max(room, 0)]
     room -= len(seed_pick)
-    generated_pick = _round_robin(generated, room, rng)
-    return seed_pick + oos_pick + generated_pick
+    multi = [case for case in generated if case.origin == "generated_multihop"]
+    single = [case for case in generated if case.origin != "generated_multihop"]
+    multi_pick = multi[: min(len(multi), round(max(room, 0) * _MULTIHOP_FRACTION))]
+    single_pick = _round_robin(single, room - len(multi_pick), rng)
+    short = room - len(multi_pick) - len(single_pick)
+    if short > 0:
+        multi_pick += multi[len(multi_pick) : len(multi_pick) + short]
+    return seed_pick + oos_pick + single_pick + multi_pick

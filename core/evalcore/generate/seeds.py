@@ -15,35 +15,101 @@ from ..models import Case
 from ..textutil import content_tokens, cosine, coverage, idf_weights, sentences, tf_vector
 from .docs import Doc
 from .prompts import oos_messages, paraphrase_messages, reference_messages
-from .synth import assign_ids, run_sync, slugify
+from .synth import assign_ids, grammar_ok, run_sync, slugify
 
-_SUPPORT_OVERLAP = 0.34
+_SUPPORT_OVERLAP = 0.18
+_TYPE_OVERLAP = 0.12
 _OOS_MAX_SIMILARITY = 0.12
 
-_SYNONYMS: dict[str, tuple[str, ...]] = {
-    "add": ("insert",),
-    "big": ("large",),
-    "buy": ("purchase",),
-    "cancel": ("stop",),
-    "close": ("shut",),
-    "create": ("make", "add"),
-    "delete": ("remove", "erase"),
-    "export": ("download", "save"),
-    "fast": ("quick",),
-    "find": ("locate",),
-    "help": ("assist",),
-    "make": ("create",),
-    "monthly": ("month-end",),
-    "need": ("require",),
-    "open": ("access",),
-    "price": ("cost",),
-    "remove": ("delete",),
-    "report": ("summary",),
-    "show": ("display",),
-    "start": ("begin", "launch"),
-    "update": ("change", "modify"),
-    "user": ("member",),
+_IRREGULAR = {
+    "kept": "keep",
+    "paid": "pay",
+    "sent": "send",
+    "made": "make",
+    "left": "leave",
+    "lost": "lose",
+    "found": "find",
+    "sold": "sell",
+    "bought": "buy",
+    "told": "tell",
+    "wrote": "write",
+    "written": "write",
+    "went": "go",
+    "gone": "go",
+    "came": "come",
+    "seen": "see",
+    "saw": "see",
+    "gave": "give",
+    "given": "give",
+    "took": "take",
+    "taken": "take",
+    "did": "do",
+    "done": "do",
+    "got": "get",
+    "said": "say",
+    "meant": "mean",
+    "knew": "know",
+    "known": "know",
+    "shown": "show",
+    "thought": "think",
+    "felt": "feel",
+    "began": "begin",
+    "begun": "begin",
+    "became": "become",
+    "held": "hold",
+    "met": "meet",
+    "ran": "run",
+    "sat": "sit",
+    "stood": "stand",
+    "understood": "understand",
+    "brought": "bring",
+    "caught": "catch",
+    "taught": "teach",
+    "spent": "spend",
+    "built": "build",
+    "chose": "choose",
+    "chosen": "choose",
+    "receiv": "receive",
+    "disabl": "disable",
+    "failur": "fail",
+    "refund": "refund",
 }
+
+_FULL_TRANSFORMS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^how do i (.+)$", re.I), "How can I {0}?"),
+    (re.compile(r"^how can i (.+)$", re.I), "How do I {0}?"),
+    (re.compile(r"^can we (.+)$", re.I), "Are we able to {0}?"),
+    (re.compile(r"^can i (.+)$", re.I), "Is it possible to {0}?"),
+    (re.compile(r"^what does (.+) cost per month$", re.I), "How much does {0} cost per month?"),
+    (re.compile(r"^what does (.+) cost per month$", re.I), "What is the monthly price of {0}?"),
+    (re.compile(r"^how long do you keep (.+)$", re.I), "How long are {0} retained?"),
+    (re.compile(r"^how many (.+) can i make$", re.I), "How many {0} am I allowed to make?"),
+    (
+        re.compile(r"^why did my (.+) stop receiving events$", re.I),
+        "Why has my {0} stopped receiving events?",
+    ),
+)
+_SWAPS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bget my money back\b", re.I), "get a refund"),
+    (re.compile(r"\bget a refund\b", re.I), "get my money back"),
+    (re.compile(r"\blog in\b", re.I), "sign in"),
+    (re.compile(r"\bsign in\b", re.I), "log in"),
+    (re.compile(r"\bsingle sign-on\b", re.I), "SSO"),
+    (re.compile(r"\bSSO\b"), "single sign-on"),
+    (re.compile(r"\bAPI requests\b"), "API calls"),
+    (re.compile(r"\bAPI calls\b"), "API requests"),
+    (re.compile(r"\bwebhook endpoint\b", re.I), "webhook URL"),
+    (re.compile(r"\bexport a\b", re.I), "download a"),
+    (re.compile(r"\bdownload a\b", re.I), "export a"),
+)
+_DURATION_RE = re.compile(
+    r"\b\d+\s*(?:business\s+)?(?:second|minute|hour|day|week|month|year)s?\b",
+    re.I,
+)
+_MONEY_RE = re.compile(r"\$\s?\d|\b(?:cost|price|refund\w*)\b", re.I)
+_COUNT_RE = re.compile(r"\b\d+\b")
+_CAUSE_RE = re.compile(r"\b(fail\w*|disabl\w*|error|mismatch|because|until|lock\w*|unhealthy)\b", re.I)
+_CAPABILITY_RE = re.compile(r"\b(includ\w*|support\w*|availab\w*|allow\w*|\bcan\b|cannot)\b", re.I)
 
 # Generic questions that a product doc set should not answer. Kept free of domain terms.
 _OOS_POOL: tuple[str, ...] = (
@@ -59,7 +125,7 @@ _OOS_POOL: tuple[str, ...] = (
     "What is the live bitcoin spot quote?",
     "How do I bake sourdough bread at home?",
     "What ingredients go into a classic tiramisu?",
-    "How should pasta be boiled for an al dente texture?",
+    "How should pasta be boiled so it stays firm?",
     "Which spices season a hearty pot of chili?",
     "What garnish finishes a bowl of ramen?",
     "Who won the Super Bowl last season?",
@@ -153,9 +219,8 @@ def expand_seeds(
         question = seed.strip()
         if not question:
             continue
-        ranked = top_docs(question, docs, k=3)
-        reference, sources = _offline_reference(question, [doc for doc, _score in ranked])
-        if reference is None or not _supported(question, ranked):
+        reference, sources = _offline_reference(question, docs)
+        if reference is None:
             cases.append(
                 Case(
                     id=slugify(question),
@@ -167,7 +232,7 @@ def expand_seeds(
                 )
             )
             continue
-        paraphrases = _paraphrases(question, rng)
+        paraphrases = _paraphrases(question, rng, reference)
         cases.append(
             Case(id=slugify(question), input=question, reference=reference, sources=sources, origin="seed")
         )
@@ -226,49 +291,127 @@ def _seed_field(row: Mapping[str, Any]) -> str:
     return ""
 
 
-def _best_overlap(question: str, docs: Sequence[Doc]) -> float:
-    query = set(content_tokens(question))
-    if not query:
-        return 0.0
-    best = 0.0
-    for doc in docs:
-        for sentence in sentences(doc.text):
-            tokens = set(content_tokens(sentence))
-            if tokens:
-                best = max(best, len(query & tokens) / len(query))
-    return best
+def _expand_equiv(text: str) -> str:
+    text = re.sub(r"\bSSO\b", "single sign-on", text)
+    text = re.sub(r"\b2FA\b", "two-factor authentication", text, flags=re.I)
+    text = re.sub(r"\bget (?:my|your|our) money back\b", "get a refund", text, flags=re.I)
+    text = re.sub(r"\blog in\b", "sign in", text, flags=re.I)
+    text = re.sub(r"\bsign-in\b", "sign in", text, flags=re.I)
+    return text
 
 
-def _supported(question: str, ranked: Sequence[tuple[Doc, float]]) -> bool:
-    if not ranked or ranked[0][1] <= 0.0:
+def _lemmas(text: str) -> set[str]:
+    found: set[str] = set()
+    for token in content_tokens(_expand_equiv(text)):
+        found.add(_IRREGULAR.get(token, token))
+    return found
+
+
+def _question_type(question: str) -> str:
+    lowered = question.lower()
+    if "how long" in lowered or "how quickly" in lowered or "within how" in lowered:
+        return "duration"
+    if "how often" in lowered:
+        return "frequency"
+    if "how many" in lowered:
+        return "count"
+    if "how much" in lowered or "money back" in lowered or re.search(r"\b(cost|price|refund)\b", lowered):
+        return "money"
+    if lowered.startswith("why"):
+        return "cause"
+    if re.match(r"^(can|do|does|is|are)\b", lowered):
+        return "capability"
+    return "other"
+
+
+def _type_match(kind: str, sentence: str) -> bool:
+    if kind == "duration":
+        return _DURATION_RE.search(sentence) is not None
+    if kind == "frequency":
+        return re.search(r"\bevery\b", sentence, re.I) is not None
+    if kind == "count":
+        return _COUNT_RE.search(sentence) is not None
+    if kind == "money":
+        return _MONEY_RE.search(sentence) is not None
+    if kind == "cause":
+        return _CAUSE_RE.search(sentence) is not None
+    if kind == "capability":
+        return _CAPABILITY_RE.search(sentence) is not None
+    return False
+
+
+def _norm_sentence(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
+def _same_fact(left: str, right: str) -> bool:
+    """True when two sentences are the same kind of fact, not merely the same topic."""
+    a = _lemmas(left)
+    b = _lemmas(right)
+    if not a or not b:
         return False
-    return _best_overlap(question, [doc for doc, _score in ranked]) >= _SUPPORT_OVERLAP
+    return len(a & b) / ((len(a) * len(b)) ** 0.5) >= 0.72
+
+
+def _sentence_score(question: str, sentence: str, doc: Doc) -> tuple[float, float, int]:
+    query = _lemmas(question)
+    sent = _lemmas(sentence)
+    if not query or not sent:
+        return 0.0, 0.0, 0
+    overlap = len(query & sent) / len(query)
+    kind = _question_type(question)
+    score = overlap
+    if kind != "other":
+        score += 0.40 if _type_match(kind, sentence) else -0.25
+    label = f"{doc.path} {doc.title}"
+    if query & _lemmas(label):
+        score += 0.10
+    if re.match(r"^if\b", sentence, re.I):
+        score -= 0.55
+    cause_hits = len(_CAUSE_RE.findall(sentence)) if kind == "cause" else 0
+    return score, overlap, cause_hits
 
 
 def _offline_reference(question: str, docs: Sequence[Doc]) -> tuple[str | None, list[str]]:
-    query = set(content_tokens(question))
-    if not query or not docs:
+    """Pick the sentence whose wording and answer type best support the question."""
+    if not question.strip() or not docs:
         return None, []
-    scored: list[tuple[float, int, int, str, str]] = []
+    scored: list[tuple[float, float, int, int, int, str, str]] = []
     for doc_index, doc in enumerate(docs):
         for sent_index, sentence in enumerate(sentences(doc.text)):
-            tokens = set(content_tokens(sentence))
-            if not tokens:
-                continue
-            overlap = len(query & tokens) / len(query)
-            scored.append((overlap, doc_index, sent_index, sentence, doc.id))
+            score, overlap, cause_hits = _sentence_score(question, sentence, doc)
+            scored.append((score, overlap, cause_hits, doc_index, sent_index, sentence, doc.id))
     if not scored:
         return None, []
-    scored.sort(key=lambda item: (-item[0], item[1], item[2]))
-    if scored[0][0] < _SUPPORT_OVERLAP:
+    scored.sort(
+        key=lambda item: (-item[0], -item[2], -int(_COUNT_RE.search(item[5]) is not None), item[3], item[4])
+    )
+    best_score, best_overlap, _hits, _doc_index, _sent_index, best_sentence, _doc_id = scored[0]
+    kind = _question_type(question)
+    typed = kind != "other" and _type_match(kind, best_sentence)
+    if best_overlap < _TYPE_OVERLAP or (not typed and best_overlap < _SUPPORT_OVERLAP):
         return None, []
-    chosen = [scored[0][3]]
-    sources = [scored[0][4]]
-    if len(scored) > 1 and scored[1][0] >= _SUPPORT_OVERLAP and scored[1][3] != chosen[0]:
-        chosen.append(scored[1][3])
-        if scored[1][4] not in sources:
-            sources.append(scored[1][4])
-    reference = " ".join(chosen)
+    if best_score <= 0 and best_overlap < _SUPPORT_OVERLAP:
+        return None, []
+    chosen = [scored[0]]
+    best_path = docs[scored[0][3]].path
+    seen_text = {_norm_sentence(best_sentence)}
+    for item in scored[1:]:
+        if len(chosen) >= 3 or item[0] < best_score - 0.02:
+            break
+        if docs[item[3]].path != best_path or not _same_fact(best_sentence, item[5]):
+            continue
+        key = _norm_sentence(item[5])
+        if key in seen_text:
+            continue
+        seen_text.add(key)
+        chosen.append(item)
+    chosen.sort(key=lambda item: (item[3], item[4]))
+    reference = " ".join(item[5] for item in chosen)
+    sources: list[str] = []
+    for item in chosen:
+        if item[6] not in sources:
+            sources.append(item[6])
     supported = [doc_id for doc_id in sources if _source_supports(reference, doc_id, docs)]
     return reference, supported or sources
 
@@ -277,73 +420,52 @@ def _source_supports(reference: str, doc_id: str, docs: Sequence[Doc]) -> bool:
     return any(doc.id == doc_id and coverage(reference, doc.text) >= 0.6 for doc in docs)
 
 
-def _structural(body: str) -> str | None:
-    patterns: tuple[tuple[re.Pattern[str], str], ...] = (
-        (re.compile(r"^how do i (.+)$", re.I), "What's the process to {0}?"),
-        (re.compile(r"^can i (.+)$", re.I), "Is it possible to {0}?"),
-        (re.compile(r"^how many (.+)$", re.I), "What number of {0}?"),
-        (re.compile(r"^what is (.+)$", re.I), "Could you explain {0}?"),
-        (re.compile(r"^what are (.+)$", re.I), "Could you explain {0}?"),
-        (re.compile(r"^does (.+)$", re.I), "Is it true that {0}?"),
-        (re.compile(r"^where (.+)$", re.I), "In what place {0}?"),
-        (re.compile(r"^when (.+)$", re.I), "At what time {0}?"),
-        (re.compile(r"^why (.+)$", re.I), "For what reason {0}?"),
-    )
-    for pattern, template in patterns:
-        match = pattern.match(body)
-        if match:
-            return template.format(match.group(1))
-    return None
+def _norm_q(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
 
 
-def _synonym_swap(text: str, rng: random.Random) -> str:
-    parts = text.split()
-    indexes: list[int] = []
-    keys: list[str] = []
-    for index, word in enumerate(parts):
-        key = re.sub(r"[^a-z]", "", word.lower())
-        if key in _SYNONYMS:
-            indexes.append(index)
-            keys.append(key)
-    if not indexes:
-        return text
-    pick = rng.randrange(len(indexes))
-    suffix_match = re.search(r"[^A-Za-z]+$", parts[indexes[pick]])
-    suffix = suffix_match.group(0) if suffix_match else ""
-    parts[indexes[pick]] = rng.choice(_SYNONYMS[keys[pick]]) + suffix
-    return " ".join(parts)
+def _more_than_prefix(original: str, paraphrase: str) -> bool:
+    left = _norm_q(original)
+    right = _norm_q(paraphrase)
+    if not left or not right or left == right:
+        return False
+    return not (right.endswith(left) or left.endswith(right))
 
 
-def _paraphrases(question: str, rng: random.Random) -> list[str]:
+def _paraphrases(question: str, rng: random.Random, reference: str | None = None) -> list[str]:
+    """Up to two meaning-preserving paraphrases. Skip a rewrite that is only a prefix."""
+    del rng
     original = question.strip()
     body = original[:-1].strip() if original.endswith("?") else original
-    candidates: list[str] = []
-    structural = _structural(body)
-    if structural:
-        candidates.append(structural)
-    swapped = _synonym_swap(body, rng)
-    if swapped.lower() != body.lower():
-        candidates.append(swapped if swapped.endswith("?") else f"{swapped}?")
-    swapped_again = _synonym_swap(body, rng)
-    if swapped_again.lower() != body.lower():
-        candidates.append(swapped_again if swapped_again.endswith("?") else f"{swapped_again}?")
-    candidates.append(f"Quick question: {body}?")
-    candidates.append(f"Can you clarify {body}?")
-    unique: list[str] = []
-    seen = {original.lower()}
-    for candidate in candidates:
+    found: list[str] = []
+    seen = {_norm_q(original)}
+
+    def consider(candidate: str) -> None:
         cleaned = " ".join(candidate.split())
         if not cleaned.endswith("?"):
             cleaned += "?"
-        key = cleaned.lower()
-        if key in seen:
-            continue
+        if cleaned[0].islower():
+            cleaned = cleaned[0].upper() + cleaned[1:]
+        key = _norm_q(cleaned)
+        if key in seen or not _more_than_prefix(original, cleaned):
+            return
+        if not grammar_ok(cleaned, reference):
+            return
         seen.add(key)
-        unique.append(cleaned)
-    rng.shuffle(unique)
-    if len(unique) < 2:
-        unique.append(f"One more question: {body}?")
-    return unique[:2]
+        found.append(cleaned)
+
+    for pattern, template in _FULL_TRANSFORMS:
+        match = pattern.match(body)
+        if match:
+            consider(template.format(*match.groups()))
+        if len(found) >= 2:
+            return found[:2]
+    for pattern, replacement in _SWAPS:
+        if pattern.search(original):
+            consider(pattern.sub(replacement, original, count=1))
+        if len(found) >= 2:
+            break
+    return found[:2]
 
 
 def _max_similarity(question: str, docs: Sequence[Doc], idf: dict[str, float]) -> float:
@@ -381,7 +503,7 @@ async def _expand_llm(seeds: list[str], docs: list[Doc], model: str) -> tuple[li
         if not question:
             continue
         ranked = top_docs(question, docs, k=3)
-        if not _supported(question, ranked):
+        if _offline_reference(question, docs)[0] is None:
             cases.append(
                 Case(
                     id=slugify(question),
@@ -401,7 +523,7 @@ async def _expand_llm(seeds: list[str], docs: list[Doc], model: str) -> tuple[li
                 max_tokens=500,
             )
         except LLMError:
-            reference, sources = _offline_reference(question, top)
+            reference, sources = _offline_reference(question, docs)
         else:
             cost += result.cost_usd
             answer = str(data.get("answer") or "").strip()
@@ -412,7 +534,7 @@ async def _expand_llm(seeds: list[str], docs: list[Doc], model: str) -> tuple[li
             else:
                 sources = [doc.id for doc in top if reference and coverage(reference, doc.text) >= 0.6]
             if reference is None:
-                reference, sources = _offline_reference(question, top)
+                reference, sources = _offline_reference(question, docs)
         if reference is None:
             cases.append(
                 Case(
@@ -447,7 +569,7 @@ async def _llm_paraphrases(question: str, model: str) -> tuple[list[str], float]
     try:
         data, result = await complete_json(model, paraphrase_messages(question), max_tokens=300)
     except LLMError:
-        return _paraphrases(question, random.Random(0)), 0.0
+        return _paraphrases(question, random.Random(0), None), 0.0
     raw = data.get("paraphrases")
     found: list[str] = []
     if isinstance(raw, list):
@@ -460,7 +582,7 @@ async def _llm_paraphrases(question: str, model: str) -> tuple[list[str], float]
             if text.lower() != question.strip().lower():
                 found.append(text)
     if len(found) < 2:
-        for extra in _paraphrases(question, random.Random(0)):
+        for extra in _paraphrases(question, random.Random(0), None):
             if (
                 extra.lower() not in {item.lower() for item in found}
                 and extra.lower() != question.strip().lower()
