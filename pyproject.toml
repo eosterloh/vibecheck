@@ -1,0 +1,59 @@
+[project]
+name = "vibecheck-workspace"
+version = "0.1.0"
+description = "Workspace root for the evalcore engine, the evalbot CLI and the demo RAG app."
+requires-python = ">=3.12"
+dependencies = ["evalcore", "rag-app"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["core", "demos/rag_app"]
+
+[tool.uv.sources]
+evalcore = { workspace = true }
+rag-app = { workspace = true }
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "hypothesis>=6.112",
+  "respx>=0.21",
+  "ruff>=0.7",
+  "mypy>=1.13",
+  "types-PyYAML>=6.0",
+  "types-jsonschema>=4.23",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["core/tests/golden"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["E501", "B008", "RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.12"
+packages = ["evalcore", "rag_app"]
+mypy_path = ["core", "demos/rag_app"]
+check_untyped_defs = true
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["litellm.*", "jsonpath_ng.*", "pypdf.*", "rapidfuzz.*", "ragas.*", "deepeval.*", "uvicorn.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["core/tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["live: calls real LLM / network APIs (skipped unless EVALCORE_LIVE=1)"]
+addopts = "-m 'not live'"
