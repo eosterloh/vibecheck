@@ -114,7 +114,7 @@ def test_warn_when_ci_crosses_zero_and_effect_exceeds_min() -> None:
     assert mv.ci_low < 0 < mv.ci_high
     assert mv.delta < -0.03
     assert mv.ci_low < -mv.threshold < mv.ci_high
-    assert "crosses zero below min effect" in mv.reasoning
+    assert "crosses zero; drop exceeds min effect" in mv.reasoning
     assert result.borderline is True
     assert all(c.delta < 0 for c in mv.cited_cases)
     assert mv.cited_cases == sorted(mv.cited_cases, key=lambda c: c.delta)

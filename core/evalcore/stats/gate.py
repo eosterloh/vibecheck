@@ -138,7 +138,7 @@ def _score_reasoning(
     if kind == "warn_neg":
         return f"{head} below zero within threshold {thr:.3f} {floor_txt}"
     if kind == "warn_cross":
-        return f"{head} crosses zero below min effect {min_effect:.3f} {floor_txt}"
+        return f"{head} crosses zero; drop exceeds min effect {min_effect:.3f} but is not significant {floor_txt}"
     if kind == "improved":
         return f"{head} improved beyond threshold {thr:.3f} {floor_txt}"
     return f"{head} within threshold {thr:.3f} {floor_txt}"

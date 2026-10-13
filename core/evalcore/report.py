@@ -26,7 +26,7 @@ def _label(v: MetricVerdict) -> str:
 
 def _fmt_delta(v: MetricVerdict) -> str:
     if v.metric == "latency":
-        return f"{v.delta:+.0f} ms"
+        return f"{v.delta:+.0f} ms".replace("-", "−")
     return f"{v.delta:+.3f}".replace("-", "−")
 
 
@@ -117,9 +117,14 @@ def render_markdown(gate: GateResult, *, pr: list[RunResult] | None = None) -> s
         "measured noise floor (3 baseline runs + judge self-consistency) and the paired-bootstrap CI is entirely below "
         "zero.</sub>",
     ]
-    if gate.borderline:
+    if gate.borderline and gate.pr_runs < 2:
         lines.append(
             "<sub>Borderline: the CI crosses the fail threshold; a second PR run is recommended.</sub>"
+        )
+    elif gate.borderline:
+        lines.append(
+            f"<sub>Still borderline after {gate.pr_runs} PR runs: the CI straddles the fail threshold, "
+            "so it is reported as a warning, not a failure.</sub>"
         )
     if gate.notes:
         lines += ["", *[f"> {n}" for n in gate.notes]]
