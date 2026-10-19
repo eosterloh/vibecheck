@@ -1,8 +1,10 @@
-"""Gate decider: stats in, jev decides.
+"""Gate decider: stats in, jev decides when it is explicitly selected.
 
-The stats rule (StatsGate) always runs. Its output (per-metric Δ, paired-bootstrap CIs, noise floor, per-case
-deltas, run history, flaky cases) is sent to TypeSafe's jev System One model via OpenRouter, which returns typed
-per-metric + overall verdicts with calibrated confidence. If jev is unavailable the stats verdict stands.
+The stats rule (StatsGate) always runs. When the decider is ``jev`` (or ``auto`` and ``EVALBOT_JEV`` is
+set), that output goes to the jev model via OpenRouter. jev may rule on borderline or warn cases. Overturning
+a significant, non-borderline stats fail requires confidence at or above ``gate.jev_override_confidence``.
+The overall verdict is never better than the merged per-metric verdicts. ``OPENROUTER_API_KEY`` alone does
+not select jev, because judges use that key too. If jev is unavailable the stats verdict stands.
 """
 
 from __future__ import annotations
@@ -22,16 +24,45 @@ from .gate import StatsGate, worst_verdict
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 VERDICTS = ("pass", "warn", "fail")
+_RANK = {"pass": 0, "warn": 1, "fail": 2}
+SYSTEM_PROMPT_VERSION = "v2"
 
 SYSTEM_PROMPT = """You decide whether a pull request regressed an LLM application, given paired evaluation
 statistics (PR runs vs baseline runs on main, same test cases). Treat differences inside the noise floor or with
 confidence intervals crossing zero as noise, not regressions. Gated metrics may fail the PR; warn-only metrics
-can at most warn. Cite the case ids that drive each non-pass verdict.
+can at most warn. You may change a borderline or warn result. Do not overturn a significant stats fail unless
+you are highly confident it is noise, and do not mark the overall verdict better than the worst metric.
+Cite the case ids that drive each non-pass verdict.
 
 Return JSON only:
 {"overall": {"verdict": "pass|warn|fail", "confidence": 0-1, "reasoning": "one or two sentences"},
  "metrics": {"<metric>": {"verdict": "pass|warn|fail", "confidence": 0-1, "reasoning": "...",
                           "cited_cases": ["case-id", ...]}}}"""
+
+
+def decision_cache_key(model: str, payload: dict[str, Any], prompt_version: str | None = None) -> str:
+    version = SYSTEM_PROMPT_VERSION if prompt_version is None else prompt_version
+    raw = json.dumps({"model": model, "prompt": version, "payload": payload}, sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+def _confidence(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def _jev_requested(cfg: GateConfig) -> bool:
+    if cfg.decider == "stats":
+        return False
+    if cfg.decider == "jev":
+        return True
+    flag = os.environ.get("EVALBOT_JEV", "").strip().lower()
+    return flag in {"1", "true", "yes", "on"}
+
+
+def _openrouter_key(explicit: str | None) -> str | None:
+    return explicit or os.environ.get("OPENROUTER_API_KEY") or None
 
 
 def build_payload(
@@ -101,8 +132,37 @@ def _verdict(x: Any) -> str:
     return v
 
 
+def _allow_metric_change(
+    mv: MetricVerdict, new: str, confidence: float | None, min_confidence: float
+) -> tuple[bool, str]:
+    """jev may rule on borderline or warn cases. A significant fail needs the confidence bar."""
+    if new == mv.verdict:
+        return True, ""
+    if mv.borderline or mv.verdict == "warn":
+        return True, ""
+    improving = _RANK[new] < _RANK[mv.verdict]
+    if mv.verdict == "fail" and not mv.borderline and improving:
+        if confidence is not None and confidence >= min_confidence:
+            return True, ""
+        shown = "missing" if confidence is None else f"{confidence:.2f}"
+        return False, (
+            f"jev kept the stats fail on {mv.metric}: overturning a significant fail needs "
+            f"confidence ≥ {min_confidence:.2f} (got {shown})"
+        )
+    if mv.verdict == "pass" and not mv.borderline:
+        return False, (
+            f"jev did not change {mv.metric}: the stats rule passed and the result is not borderline"
+        )
+    return True, ""
+
+
 def merge_decision(
-    stats: GateResult, decision: dict[str, Any], payload: dict[str, Any], *, cached: bool
+    stats: GateResult,
+    decision: dict[str, Any],
+    payload: dict[str, Any],
+    *,
+    cached: bool,
+    min_confidence: float = 0.9,
 ) -> GateResult:
     overall = decision.get("overall") or {}
     by_metric = decision.get("metrics") or {}
@@ -118,35 +178,49 @@ def merge_decision(
         verdict = _verdict(d.get("verdict"))
         if verdict == "fail" and not mv.gated:
             verdict = "warn"
+        conf = _confidence(d.get("confidence"))
+        allowed, why = _allow_metric_change(mv, verdict, conf, min_confidence)
+        if not allowed:
+            notes.append(why)
+            merged.append(mv)
+            continue
         if verdict != mv.verdict:
             notes.append(f"jev overrode the stats rule on {mv.metric}: {mv.verdict} → {verdict}")
         cited_ids = [str(c) for c in d.get("cited_cases") or []]
         lookup = {c["case_id"]: c for c in payload["per_case_deltas"].get(mv.metric, [])}
         cited = [CaseDelta(**lookup[c]) for c in cited_ids if c in lookup] or mv.cited_cases
-        conf = d.get("confidence")
         merged.append(
             mv.model_copy(
                 update={
                     "verdict": verdict,
-                    "confidence": float(conf) if isinstance(conf, int | float) else None,
+                    "confidence": conf,
                     "reasoning": f"{d.get('reasoning', '').strip()} [stats: {mv.reasoning}]".strip(),
                     "cited_cases": cited,
                 }
             )
         )
-    verdict = (
-        _verdict(overall.get("verdict"))
-        if overall.get("verdict")
-        else worst_verdict(m.verdict for m in merged)
-    )
-    conf = overall.get("confidence")
+    ceiling = worst_verdict(m.verdict for m in merged)
+    claimed = _verdict(overall.get("verdict")) if overall.get("verdict") else ceiling
+    if _RANK[claimed] < _RANK[ceiling]:
+        notes.append(
+            f"jev overall {claimed} raised to {ceiling}: the overall verdict cannot be better "
+            "than the per-metric verdicts"
+        )
+        claimed = ceiling
+    if stats.infra and _RANK[claimed] < _RANK[stats.verdict]:
+        notes.append("jev cannot clear an infra error")
+        claimed = stats.verdict
+    if stats.stats_verdict == "pass" and not stats.borderline and _RANK[claimed] > _RANK["pass"]:
+        notes.append("jev did not change the overall pass: the result is not borderline")
+        claimed = "pass"
+    overall_conf = _confidence(overall.get("confidence"))
     if cached:
         notes.append("jev decision served from cache (identical stats input)")
     return stats.model_copy(
         update={
-            "verdict": verdict,
+            "verdict": claimed,
             "decider": "jev",
-            "confidence": float(conf) if isinstance(conf, int | float) else None,
+            "confidence": overall_conf,
             "reasoning": str(overall.get("reasoning") or stats.reasoning),
             "metrics": merged,
             "notes": notes,
@@ -205,18 +279,34 @@ class JevGate:
         seed: int = 0,
     ) -> GateResult:
         result = self.stats.decide(base, pr, cfg, metrics=metrics, seed=seed)
-        if cfg.decider == "stats":
+        key = _openrouter_key(self.api_key)
+        if not _jev_requested(cfg):
+            if cfg.decider == "auto" and key:
+                note = (
+                    "jev is not the decider (gate.decider=auto). OPENROUTER_API_KEY is set but does not "
+                    "select jev, because judges use that key too. Set gate.decider to jev or EVALBOT_JEV=1. "
+                    "The stats rule decided."
+                )
+                return result.model_copy(update={"notes": [*result.notes, note]})
             return result
-        key = self.api_key or os.environ.get("OPENROUTER_API_KEY")
+        if result.infra:
+            note = "jev skipped: the stats gate reported an infra error; the stats rule stands"
+            return result.model_copy(update={"notes": [*result.notes, note]})
         if not key:
-            note = "jev unavailable (OPENROUTER_API_KEY not set): the stats rule decided"
+            note = "jev was selected but no API key was set (OPENROUTER_API_KEY); the stats rule decided"
             return result.model_copy(update={"notes": [*result.notes, note]})
         payload = build_payload(result, base, pr, cfg)
-        h = hashlib.sha256((cfg.jev_model + json.dumps(payload, sort_keys=True)).encode()).hexdigest()[:32]
+        h = decision_cache_key(cfg.jev_model, payload)
         cached = self.cache.get(h)
         try:
             decision = cached or self._call(payload, cfg.jev_model, key)
-            merged = merge_decision(result, decision, payload, cached=cached is not None)
+            merged = merge_decision(
+                result,
+                decision,
+                payload,
+                cached=cached is not None,
+                min_confidence=cfg.jev_override_confidence,
+            )
         except Exception as e:
             note = f"jev call failed ({type(e).__name__}: {str(e)[:160]}); the stats rule decided"
             return result.model_copy(update={"notes": [*result.notes, note]})

@@ -1,5 +1,5 @@
 [project]
-name = "vibecheck-workspace"
+name = "evalcore-workspace"
 version = "0.1.0"
 description = "Workspace root for the evalcore engine, the evalbot CLI and the demo RAG app."
 requires-python = ">=3.12"

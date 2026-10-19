@@ -6,14 +6,15 @@ import json
 import re
 from typing import Any
 
-from jinja2 import Environment
+from jinja2 import ChainableUndefined
+from jinja2.sandbox import SandboxedEnvironment
 
 from .. import llm
 from ..cache import JudgeCache, cache_key
 from ..models import Case, GraderSpec, Response, Score
 from .llm_judge import JudgeError, load_prompt
 
-_env = Environment(autoescape=False)
+_env = SandboxedEnvironment(undefined=ChainableUndefined, autoescape=False)
 
 
 def ident(name: str) -> str:

@@ -29,9 +29,12 @@ from .suite_io import (
     MissingEnvError,
     SuiteError,
     dump_yaml,
+    literal_secret_findings,
+    literal_url_host,
     load_run,
     load_runs_or_baseline,
     load_suite,
+    referenced_env_names,
     save_suite,
     suite_hash,
     suite_json_schema,
@@ -191,6 +194,11 @@ def init(
     gen_model: str = typer.Option("default", "--gen-model"),
     do_probe: bool = typer.Option(True, "--probe/--no-probe"),
     force: bool = typer.Option(False, "--force", help="Overwrite an existing suite."),
+    allow_inline_secrets: bool = typer.Option(
+        False,
+        "--allow-inline-secrets",
+        help="Write literal secret header values into suite.yaml. validate will still flag them.",
+    ),
 ) -> None:
     """Generate a suite from docs (+ seed questions) and write .evals/suite.yaml."""
     from .generate import chunk_files, generate_cases, load_docs, load_seeds
@@ -207,6 +215,14 @@ def init(
         cases, report = generate_cases(chunks, seed_qs, n, seed=seed, backend=backend, model=gen_model)
 
     headers = parse_headers(header)
+    secret_findings = literal_secret_findings(headers)
+    if secret_findings and not allow_inline_secrets:
+        raise SuiteError(
+            "refusing to write literal secrets into suite.yaml. Use ${ENV} placeholders "
+            "(for example 'Authorization: Bearer ${APP_TOKEN}'). " + " ".join(secret_findings)
+        )
+    for finding in secret_findings:
+        err.print(f"[yellow]warning:[/yellow] {finding}")
     suggestion: dict[str, str | None] = {}
     if url and do_probe and not answer_path:
         from .adapters import probe_endpoint
@@ -221,13 +237,22 @@ def init(
             console.print(
                 f"probed {url}: answer={suggestion.get('answer_path')} contexts={suggestion.get('contexts_path')}"
             )
+    target_url = url or "${EVAL_TARGET_URL}"
+    declared_env: list[str] = []
+    for field in (target_url, *headers.values()):
+        for name in referenced_env_names(field):
+            if name not in declared_env:
+                declared_env.append(name)
+    host = literal_url_host(target_url)
     target = HttpTarget(
-        url=url or "${EVAL_TARGET_URL}",
+        url=target_url,
         headers=headers,
         body_template=body,
         answer_path=answer_path or suggestion.get("answer_path") or "$.answer",
         contexts_path=contexts_path or suggestion.get("contexts_path"),
         doc_ids_path=doc_ids_path or suggestion.get("doc_ids_path"),
+        allowed_env=declared_env,
+        allowed_hosts=[host] if host else [],
     )
     suite = Suite(name=name or Path.cwd().name, target=target, cases=cases, meta=report.to_meta())
     if not target.contexts_path:
@@ -550,12 +575,23 @@ def validate(
             err.print(f"[bold red]invalid:[/bold red] {p}")
         raise typer.Exit(EXIT_INFRA)
     origins = Counter(c.origin for c in suite.cases)
-    console.print(
-        f"[green]valid[/green] {path}: {len(suite.cases)} cases ({', '.join(f'{k} {v}' for k, v in origins.items())}), "
-        f"metrics {', '.join(suite.effective_metrics())}, version {suite_hash(suite)}"
-    )
+    secret_findings = [p for p in problems if "literal secret" in p]
+    if secret_findings:
+        err.print(
+            f"[bold red]literal secrets[/bold red] {path}: header values must be ${{ENV}} placeholders, not raw tokens"
+        )
+    else:
+        console.print(
+            f"[green]valid[/green] {path}: {len(suite.cases)} cases "
+            f"({', '.join(f'{k} {v}' for k, v in origins.items())}), "
+            f"metrics {', '.join(suite.effective_metrics())}, version {suite_hash(suite)}"
+        )
     for p in problems:
-        console.print(f"[yellow]warning:[/yellow] {p}")
+        style = "bold red" if p in secret_findings else "yellow"
+        label = "secret" if p in secret_findings else "warning"
+        console.print(f"[{style}]{label}:[/{style}] {p}")
+    if secret_findings:
+        raise typer.Exit(EXIT_INFRA)
 
 
 @app.command()

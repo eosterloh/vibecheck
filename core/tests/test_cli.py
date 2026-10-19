@@ -99,6 +99,36 @@ def test_compare_json_out(tmp_path: Path, suite_file: Path) -> None:
     assert {m["metric"] for m in data["metrics"]} == {"faithfulness", "correctness", "latency"}
 
 
+def test_compare_hash_mismatch_exits_infra(tmp_path: Path, suite_file: Path) -> None:
+    bp, _rp = _write_runs(tmp_path, 0.95)
+    other = make_run(
+        {"faithfulness": {c: 0.95 for c in IDS}, "correctness": {c: 0.8 for c in IDS}},
+        suite_hash="different",
+    )
+    rp = write_json(other, tmp_path / "other.json")
+    out = tmp_path / "card.md"
+    res = runner.invoke(
+        app,
+        [
+            "compare",
+            "--baseline",
+            str(bp),
+            "--run",
+            str(rp),
+            "--suite",
+            str(suite_file),
+            "--format",
+            "md",
+            "--out",
+            str(out),
+        ],
+    )
+    assert res.exit_code == 3, res.output
+    text = out.read_text()
+    assert "Infra error" in text
+    assert "suite changed" in text
+
+
 def test_missing_files_are_infra_errors(tmp_path: Path) -> None:
     res = runner.invoke(
         app, ["compare", "--baseline", str(tmp_path / "nope.json"), "--run", str(tmp_path / "x.json")]
@@ -123,7 +153,16 @@ def test_accept_rolls_window(tmp_path: Path, suite_file: Path) -> None:
 @pytest.mark.parametrize("contexts", [True, False])
 def test_init_gates_context_recall_only_with_contexts(tmp_path: Path, contexts: bool) -> None:
     out = tmp_path / "suite.yaml"
-    args = ["init", "--docs", "demos/rag_app/docs", "--seeds", "demos/seeds.txt", "--no-probe", "--out", str(out)]
+    args = [
+        "init",
+        "--docs",
+        "demos/rag_app/docs",
+        "--seeds",
+        "demos/seeds.txt",
+        "--no-probe",
+        "--out",
+        str(out),
+    ]
     if contexts:
         args += ["--contexts-path", "$.sources[*].text"]
     res = runner.invoke(app, args)

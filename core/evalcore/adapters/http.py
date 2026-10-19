@@ -11,12 +11,13 @@ from types import TracebackType
 from typing import Any, Self
 
 import httpx
-from jinja2 import ChainableUndefined, Environment
+from jinja2 import ChainableUndefined
+from jinja2.sandbox import SandboxedEnvironment
 from jsonpath_ng.ext import parse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..models import Case, Context, HttpTarget, Response
-from ..suite_io import interpolate_env
+from ..suite_io import resolve_outbound
 
 _RAW_TEXT_LIMIT = 10_000
 _RAW_EVENT_LIMIT = 200
@@ -57,7 +58,7 @@ _ANSWER_RANK = {name: index for index, name in enumerate(_ANSWER_NAMES)}
 _CONTEXT_RANK = {name: index for index, name in enumerate(_CONTEXT_NAMES)}
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
-_JINJA = Environment(undefined=ChainableUndefined, autoescape=False)
+_JINJA = SandboxedEnvironment(undefined=ChainableUndefined, autoescape=False)
 _PATH_CACHE: dict[str, Any] = {}
 
 
@@ -588,8 +589,13 @@ class HttpAdapter:
             return await self._call(case)
 
     async def _call(self, case: Case) -> Response:
-        url = interpolate_env(self.target.url, self._env)
-        headers = {key: interpolate_env(value, self._env) for key, value in self.target.headers.items()}
+        url, headers = resolve_outbound(
+            self.target.url,
+            self.target.headers,
+            allowed_env=self.target.allowed_env,
+            allowed_hosts=self.target.allowed_hosts,
+            env=self._env,
+        )
         client = self._ensure_client()
         total = max(self.target.retries, 0) + 1
         last = Response(error="request failed", attempts=total)
@@ -813,14 +819,21 @@ async def probe_endpoint(
     method: str = "POST",
     timeout: float = 30.0,
     client: httpx.AsyncClient | None = None,
+    allowed_env: list[str] | None = None,
+    allowed_hosts: list[str] | None = None,
 ) -> ProbeResult:
     """Send one sample request and suggest JSONPaths. HTTP failures are returned, not raised.
 
     ``url`` and header values are env-interpolated (``${VAR}`` / ``${VAR:-default}``).
-    A missing variable still raises ``MissingEnvError``.
+    A missing variable still raises ``MissingEnvError``. Credential names and hosts outside
+    the allowlist raise ``EnvNotAllowedError`` / ``HostNotAllowedError``.
     """
-    resolved_url = interpolate_env(url)
-    resolved_headers = {key: interpolate_env(value) for key, value in (headers or {}).items()}
+    resolved_url, resolved_headers = resolve_outbound(
+        url,
+        headers or {},
+        allowed_env=list(allowed_env or []),
+        allowed_hosts=list(allowed_hosts or []),
+    )
     owns_client = client is None
     http = client if client is not None else httpx.AsyncClient(timeout=None)
     start = time.perf_counter()

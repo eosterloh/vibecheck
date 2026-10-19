@@ -47,18 +47,25 @@ class StatsGate:
             _metric_verdict(base, pr, cfg, metric, alpha_eff=alpha_eff, gated=metric in gated, seed=seed)
             for metric in chosen
         ]
+        verdicts, quality_notes, infra = _apply_degraded(base, pr, verdicts)
+        notes = [*_suite_notes(base, pr), *_scorer_notes(base, pr), *quality_notes]
+        if any("infra error" in note.lower() for note in notes):
+            infra = True
         overall = worst_verdict(v.verdict for v in verdicts)
+        if infra and overall == "pass":
+            overall = "warn"
         return GateResult(
             verdict=overall,
             decider="stats",
             stats_verdict=overall,
-            reasoning=_summary(verdicts),
+            reasoning=_summary(verdicts) if not infra else notes[0],
             borderline=any(v.borderline for v in verdicts),
             metrics=verdicts,
             base_runs=len(base),
             pr_runs=len(pr),
             suite_name=base[0].suite_name,
-            notes=_suite_notes(base, pr),
+            notes=notes,
+            infra=infra,
         )
 
 
@@ -109,9 +116,107 @@ def _suite_notes(base: list[RunResult], pr: list[RunResult]) -> list[str]:
     for run in (*base, *pr):
         if run.suite_hash != anchor:
             return [
-                f"suite changed since baseline (hash {anchor}→{run.suite_hash}): re-run `evalbot baseline`"
+                f"suite changed since baseline (hash {anchor}→{run.suite_hash}): re-run `evalbot baseline`. "
+                "This is an infra error, not a pass."
             ]
     return []
+
+
+def _offline_vs_other(names: set[str]) -> bool:
+    """True when one side is the offline heuristic and the other is a different scorer."""
+    kinds = {name for name in names if name not in {"deterministic", "replay"}}
+    has_offline = "offline" in kinds
+    has_other = any(name != "offline" for name in kinds)
+    return has_offline and has_other
+
+
+def _score_judges(runs: list[RunResult], metric: str) -> set[str]:
+    found: set[str] = set()
+    for run in runs:
+        for case in run.cases:
+            score = case.scores.get(metric)
+            if score is not None:
+                found.add(score.judge)
+    return found
+
+
+def _scorer_notes(base: list[RunResult], pr: list[RunResult]) -> list[str]:
+    notes: list[str] = []
+    metrics: set[str] = set()
+    for run in (*base, *pr):
+        for case in run.cases:
+            metrics.update(case.scores)
+    flagged = False
+    for metric in sorted(metrics):
+        base_judges = _score_judges(base, metric)
+        pr_judges = _score_judges(pr, metric)
+        if base_judges != pr_judges and _offline_vs_other(base_judges | pr_judges):
+            flagged = True
+            notes.append(
+                f"scorer mismatch on {metric}: baseline uses {', '.join(sorted(base_judges)) or 'no scores'}, "
+                f"PR uses {', '.join(sorted(pr_judges)) or 'no scores'}. "
+                "An offline heuristic is not comparable to an LLM judge (common on fork PRs with no API key). "
+                "Infra error, not a pass."
+            )
+    if not flagged and _offline_vs_other({r.judge_model for r in base} | {r.judge_model for r in pr}):
+        base_models = sorted({r.judge_model for r in base})
+        pr_models = sorted({r.judge_model for r in pr})
+        if base_models != pr_models:
+            notes.append(
+                f"scorer mismatch: baseline judge is {', '.join(base_models)}, PR judge is {', '.join(pr_models)}. "
+                "An offline heuristic is not comparable to an LLM judge (common on fork PRs with no API key). "
+                "Infra error, not a pass."
+            )
+    return notes
+
+
+def _dropped_case_ids(base: list[RunResult], pr: list[RunResult], metric: str) -> set[str]:
+    if metric == "latency":
+        return set()
+    paired = set(_paired_ids(base, pr, metric))
+    dropped: set[str] = set()
+    for run in (*base, *pr):
+        for case in run.cases:
+            if metric in case.judge_errors and case.case_id not in paired:
+                dropped.add(case.case_id)
+    return dropped
+
+
+def _apply_degraded(
+    base: list[RunResult], pr: list[RunResult], verdicts: list[MetricVerdict]
+) -> tuple[list[MetricVerdict], list[str], bool]:
+    """Missing metrics and judge errors become warn or an infra error, never a silent pass."""
+    notes: list[str] = []
+    infra = False
+    updated: list[MetricVerdict] = []
+    for mv in verdicts:
+        dropped = _dropped_case_ids(base, pr, mv.metric)
+        changes: dict[str, object] = {}
+        if mv.n_cases == 0 and mv.verdict == "pass":
+            changes["verdict"] = "warn"
+            changes["reasoning"] = f"{mv.metric} is absent from the paired runs (n=0); not a pass"
+        if mv.n_cases == 0 and mv.gated:
+            infra = True
+            notes.append(
+                f"{mv.metric} is gated but has no paired cases (the metric disappeared, "
+                "for example the endpoint stopped returning contexts). Infra error, not a pass."
+            )
+        if dropped:
+            reason = changes.get("reasoning", mv.reasoning)
+            extra = f"{len(dropped)} case(s) dropped by judge errors"
+            if mv.verdict == "pass" and "verdict" not in changes:
+                changes["verdict"] = "warn"
+                changes["reasoning"] = f"{reason}; {extra}; not a pass"
+            else:
+                changes["reasoning"] = f"{reason}; {extra}"
+            denom = mv.n_cases + len(dropped)
+            if mv.gated and denom and len(dropped) / denom >= 0.2:
+                infra = True
+                notes.append(
+                    f"{mv.metric}: judge errors dropped {len(dropped)} of {denom} cases. Infra error, not a pass."
+                )
+        updated.append(mv.model_copy(update=changes) if changes else mv)
+    return updated, notes, infra
 
 
 def _signed(x: float, digits: int = 3) -> str:
@@ -220,50 +325,48 @@ def _score_verdict(
     lo, hi = _ci(deltas, n_boot=cfg.bootstrap, alpha=alpha_eff, seed=seed)
     noise = noise_stats(base, metric, ids)
     thr = max(cfg.min_effect, noise.floor)
-    if n < _MIN_CASES:
-        return MetricVerdict(
-            metric=metric,
-            gated=gated,
-            verdict="pass",
-            base_mean=base_mean,
-            pr_mean=pr_mean,
-            delta=delta,
-            ci_low=lo,
-            ci_high=hi,
-            noise_floor=noise.floor,
-            threshold=thr,
-            n_cases=n,
-            reasoning=f"insufficient paired cases (n={n})",
-        )
     fail = delta < -thr and hi < 0.0
-    # A CI touching zero from below (hi == 0, common with few binary cases) counts as crossing zero.
-    crosses = lo < 0.0 <= hi
-    warn = (hi < 0.0 and not fail) or (crosses and delta < -cfg.min_effect)
+    # A CI that includes zero is sampling noise. Treating "crosses zero and delta < -min_effect"
+    # as a warn false-warned about a quarter of binary no-op suites (40 cases, 3 baseline runs).
+    warn = hi < 0.0 and not fail
     improved = delta > thr and lo > 0.0
-    borderline = bool(gated and lo < -thr < hi)
-    if fail:
-        kind = "fail"
-        verdict: Verdict = "fail"
-    elif warn:
-        kind = "warn_neg" if hi < 0.0 else "warn_cross"
-        verdict = "warn"
-    elif improved:
-        kind = "improved"
-        verdict = "pass"
-    else:
+    borderline = bool(gated and n >= _MIN_CASES and lo < -thr < hi)
+    if n == 0:
         kind = "pass"
-        verdict = "pass"
-    reasoning = _score_reasoning(
-        delta,
-        lo,
-        hi,
-        alpha=cfg.alpha,
-        alpha_eff=alpha_eff,
-        thr=thr,
-        floor=noise.floor,
-        min_effect=cfg.min_effect,
-        kind=kind,
-    )
+        verdict = "warn"
+        reasoning = f"{metric} is absent from the paired runs (n=0); not a pass"
+        borderline = False
+    else:
+        if fail:
+            kind = "fail"
+            verdict = "fail"
+        elif warn:
+            kind = "warn_neg"
+            verdict = "warn"
+        elif improved:
+            kind = "improved"
+            verdict = "pass"
+        else:
+            kind = "pass"
+            verdict = "pass"
+        reasoning = _score_reasoning(
+            delta,
+            lo,
+            hi,
+            alpha=cfg.alpha,
+            alpha_eff=alpha_eff,
+            thr=thr,
+            floor=noise.floor,
+            min_effect=cfg.min_effect,
+            kind=kind,
+        )
+        if n < _MIN_CASES:
+            borderline = False
+            if verdict == "pass":
+                reasoning = f"insufficient paired cases (n={n})"
+            else:
+                verdict = "warn"
+                reasoning = f"insufficient paired cases (n={n}); not a pass. {reasoning}"
     if verdict == "fail" and not gated:
         verdict = "warn"
         borderline = False
@@ -312,40 +415,20 @@ def _latency_verdict(
     n = len(ids)
     b = _per_case_means(base, "latency", ids)
     p = _per_case_means(pr, "latency", ids)
-    empty = MetricVerdict(
-        metric="latency",
-        gated=gated,
-        verdict="pass",
-        base_mean=0.0,
-        pr_mean=0.0,
-        delta=0.0,
-        ci_low=1.0,
-        ci_high=1.0,
-        noise_floor=0.0,
-        threshold=cfg.latency_ms,
-        n_cases=n,
-        reasoning=f"insufficient paired cases (n={n})",
-    )
-    if n < _MIN_CASES:
-        if n == 0:
-            return empty
-        p50_base = float(np.percentile(b, 50))
-        p95_base = float(np.percentile(b, 95))
-        p50_pr = float(np.percentile(p, 50))
-        p95_pr = float(np.percentile(p, 95))
-        return empty.model_copy(
-            update={
-                "base_mean": p95_base,
-                "pr_mean": p95_pr,
-                "delta": p95_pr - p95_base,
-                "extra": {
-                    "p50_base": p50_base,
-                    "p50_pr": p50_pr,
-                    "p95_base": p95_base,
-                    "p95_pr": p95_pr,
-                    "pct_change": (p95_pr / p95_base - 1.0) if p95_base > 0 else 0.0,
-                },
-            }
+    if n == 0:
+        return MetricVerdict(
+            metric="latency",
+            gated=gated,
+            verdict="warn",
+            base_mean=0.0,
+            pr_mean=0.0,
+            delta=0.0,
+            ci_low=1.0,
+            ci_high=1.0,
+            noise_floor=0.0,
+            threshold=cfg.latency_ms,
+            n_cases=0,
+            reasoning="latency is absent from the paired runs (n=0); not a pass",
         )
     p50_base = float(np.percentile(b, 50))
     p95_base = float(np.percentile(b, 95))
@@ -380,7 +463,13 @@ def _latency_verdict(
         kind = "pass"
         verdict = "pass"
     reasoning = _latency_text(pct, abs_ms, kind)
-    if verdict == "fail" and not gated:
+    if n < _MIN_CASES:
+        if verdict == "pass":
+            reasoning = f"insufficient paired cases (n={n})"
+        else:
+            verdict = "warn"
+            reasoning = f"insufficient paired cases (n={n}); not a pass. {reasoning}"
+    elif verdict == "fail" and not gated:
         verdict = "warn"
         reasoning = f"{reasoning} (warn-only metric)"
     extra_pct = float(pct) if math.isfinite(pct) else 0.0
