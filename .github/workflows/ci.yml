@@ -22,6 +22,8 @@ jobs:
         run: uv run mypy
       - name: pytest (non-live)
         run: uv run pytest -q
+      - name: calibration targets
+        run: uv run evalbot calibrate --labels core/calibration/labels.jsonl --judge offline --samples 1 --check
       - name: acceptance (demo app + broken variants, offline judges)
         run: uv run python demos/acceptance.py --quick
 

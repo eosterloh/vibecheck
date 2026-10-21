@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Request
 
+from .billing import plan_from_event, verify_stripe_signature
 from .config import NotConfigured, Settings
 from .github import Hub, MemoryGitHub, RestHub, SingleHub
 from .migrate import open_migration_pr
@@ -43,6 +44,31 @@ def create_app(
         )
     api = FastAPI(title="eval host")
     api.state.service = service
+
+    @api.post("/stripe/webhook")
+    async def stripe_webhook(
+        request: Request, stripe_signature: str | None = Header(default=None)
+    ) -> dict[str, object]:
+        import os
+
+        secret = os.environ.get("STRIPE_WEBHOOK_SECRET")
+        if not secret:
+            raise HTTPException(
+                503, "STRIPE_WEBHOOK_SECRET is not set. See SETUP.md. No charge was attempted."
+            )
+        body = await request.body()
+        if not verify_stripe_signature(body, stripe_signature, secret):
+            raise HTTPException(400, "bad signature")
+        event = json.loads(body.decode() or "{}")
+        chosen = plan_from_event(event)
+        data = event.get("data") if isinstance(event, dict) else None
+        obj = data.get("object") if isinstance(data, dict) else None
+        metadata = obj.get("metadata") if isinstance(obj, dict) else None
+        repo = metadata.get("repo") if isinstance(metadata, dict) else None
+        if chosen and isinstance(repo, str):
+            current = service.state.usage(repo)
+            service.state.set_usage(repo, plan=chosen, pr_runs=current.pr_runs, spend_usd=current.spend_usd)
+        return {"plan": chosen}
 
     @api.get("/health")
     async def health() -> dict[str, str]:

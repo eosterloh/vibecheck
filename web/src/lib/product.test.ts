@@ -7,6 +7,7 @@ import { blockedItems, dashboardRuns, secretBlobs } from "../db/schema";
 import { decryptSecret, encryptSecret } from "./crypto";
 import { migrationPayload } from "./migrate";
 import { authorizeUrl } from "./oauth";
+import { prices } from "./pricing";
 import { applyReview } from "./review";
 import { SsrfError, checkOutbound } from "./ssrf";
 import { FileStore } from "./store";
@@ -20,6 +21,16 @@ describe("schema", () => {
     expect(dashboardRuns).toBeTruthy();
     expect(blockedItems).toBeTruthy();
     expect(secretBlobs).toBeTruthy();
+  });
+});
+
+describe("pricing", () => {
+  it("matches the plans the host enforces", () => {
+    expect(prices.map((item) => [item.priceUsd, item.prRuns])).toEqual([
+      [0, 50],
+      [49, 500],
+      [199, 5000],
+    ]);
   });
 });
 

@@ -20,6 +20,14 @@ class RunRecord:
 
 
 @dataclass
+class OrgUsage:
+    repo: str
+    plan: str
+    pr_runs: int
+    spend_usd: float
+
+
+@dataclass
 class BlockedItem:
     id: int
     repo: str
@@ -46,6 +54,16 @@ class State:
                     summary TEXT NOT NULL,
                     scorecard TEXT NOT NULL,
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS orgs (
+                    repo TEXT PRIMARY KEY,
+                    plan TEXT NOT NULL DEFAULT 'free',
+                    pr_runs INTEGER NOT NULL DEFAULT 0,
+                    spend_usd REAL NOT NULL DEFAULT 0
                 )
                 """
             )
@@ -124,6 +142,38 @@ class State:
             )
             for row in rows
         ]
+
+    def usage(self, repo: str) -> OrgUsage:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM orgs WHERE repo = ?", (repo,)).fetchone()
+        if row is None:
+            return OrgUsage(repo=repo, plan="free", pr_runs=0, spend_usd=0.0)
+        return OrgUsage(
+            repo=repo,
+            plan=str(row["plan"]),
+            pr_runs=int(row["pr_runs"]),
+            spend_usd=float(row["spend_usd"]),
+        )
+
+    def set_usage(self, repo: str, *, plan: str, pr_runs: int, spend_usd: float) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO orgs (repo, plan, pr_runs, spend_usd) VALUES (?, ?, ?, ?)
+                ON CONFLICT(repo) DO UPDATE SET plan = excluded.plan, pr_runs = excluded.pr_runs,
+                    spend_usd = excluded.spend_usd
+                """,
+                (repo, plan, pr_runs, spend_usd),
+            )
+
+    def record_usage(self, repo: str, cost_usd: float) -> None:
+        current = self.usage(repo)
+        self.set_usage(
+            repo,
+            plan=current.plan,
+            pr_runs=current.pr_runs + 1,
+            spend_usd=current.spend_usd + cost_usd,
+        )
 
 
 def _run(row: sqlite3.Row) -> RunRecord:
