@@ -74,8 +74,64 @@ def _case_reasoning(pr: list[RunResult] | None, metric: str, case_id: str) -> st
     return ""
 
 
-def render_markdown(gate: GateResult, *, pr: list[RunResult] | None = None) -> str:
-    lines = [f"## evalbot: {headline(gate)}", ""]
+def letter_grade(gate: GateResult) -> str:
+    """A single letter for the comment and the README badge. I means the comparison is not valid."""
+    if gate.infra:
+        return "I"
+    if gate.verdict == "fail":
+        return "F"
+    if gate.verdict == "warn":
+        return "C"
+    if any(metric.improved for metric in gate.metrics):
+        return "A"
+    return "B"
+
+
+_GRADE_LINE = {
+    "plain": {
+        "A": "Improved, above the noise.",
+        "B": "Within noise.",
+        "C": "Warning, not a clear fail.",
+        "F": "Real regression.",
+        "I": "Infra error, not a pass.",
+    },
+    "direct": {
+        "A": "Improved.",
+        "B": "No regression.",
+        "C": "Warning.",
+        "F": "Blocked.",
+        "I": "Not a real result.",
+    },
+    "calm": {
+        "A": "Looking good.",
+        "B": "Holding steady.",
+        "C": "Worth a look.",
+        "F": "This one slipped.",
+        "I": "We could not compare this run.",
+    },
+}
+
+
+def grade_line(gate: GateResult, tone: str = "plain") -> str:
+    voice = _GRADE_LINE.get(tone, _GRADE_LINE["plain"])
+    grade = letter_grade(gate)
+    return f"**Grade {grade}.** {voice[grade]}"
+
+
+def badge_markdown(gate: GateResult) -> str:
+    if gate.infra:
+        label, color = "infra", "lightgrey"
+    elif gate.verdict == "fail":
+        label, color = "fail", "red"
+    elif gate.verdict == "warn":
+        label, color = "warn", "yellow"
+    else:
+        label, color = "pass", "brightgreen"
+    return f"![eval](https://img.shields.io/badge/eval-{label}-{color})"
+
+
+def render_markdown(gate: GateResult, *, pr: list[RunResult] | None = None, tone: str = "plain") -> str:
+    lines = [f"## evalbot: {headline(gate)}", "", grade_line(gate, tone), ""]
     decided = "jev" if gate.decider == "jev" else "stats rule"
     conf = f" · confidence {gate.confidence:.2f}" if gate.confidence is not None else ""
     lines.append(

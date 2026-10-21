@@ -6,7 +6,15 @@ from pathlib import Path
 from rich.console import Console
 
 from evalcore.models import CaseDelta, GateResult, MetricVerdict
-from evalcore.report import headline, print_gate, render_json, render_markdown
+from evalcore.report import (
+    badge_markdown,
+    grade_line,
+    headline,
+    letter_grade,
+    print_gate,
+    render_json,
+    render_markdown,
+)
 
 GOLDEN = Path(__file__).parent / "golden" / "report"
 
@@ -109,6 +117,19 @@ def test_terminal_render_smoke() -> None:
     assert "warn (warn-only)" in text
     assert "pass · improved" in text
     assert "gated: faithfulness" in text
+
+
+def test_letter_grade_and_badge() -> None:
+    failing = sample_gate()
+    assert letter_grade(failing) == "F"
+    assert grade_line(failing) == "**Grade F.** Real regression."
+    assert grade_line(failing, "calm").startswith("**Grade F.**")
+    assert "eval-fail-red" in badge_markdown(failing)
+    passing = failing.model_copy(update={"verdict": "pass", "infra": False, "metrics": []})
+    assert letter_grade(passing) == "B"
+    infra = failing.model_copy(update={"infra": True, "verdict": "warn"})
+    assert letter_grade(infra) == "I"
+    assert "not a pass" in grade_line(infra)
 
 
 def test_terminal_render_fits_80_columns() -> None:

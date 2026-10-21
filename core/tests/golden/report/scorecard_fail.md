@@ -1,5 +1,7 @@
 ## evalbot: FAIL — 1 real regression: faithfulness
 
+**Grade F.** Real regression.
+
 **parcelpath-docs** · PR (1 run) vs baseline (3 runs) · decided by stats rule
 
 | Metric | Baseline | PR | Δ | 95% CI | Noise floor | Verdict |

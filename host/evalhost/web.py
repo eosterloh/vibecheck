@@ -11,7 +11,9 @@ from fastapi import FastAPI, Header, HTTPException, Request
 
 from .config import NotConfigured, Settings
 from .github import Hub, MemoryGitHub, RestHub, SingleHub
+from .migrate import open_migration_pr
 from .queue import JobQueue
+from .review import apply_review
 from .service import Service
 from .state import State
 
@@ -89,6 +91,35 @@ def create_app(
         if auto_drain:
             await service.drain()
         return {"ok": "true"}
+
+    @api.post("/migrate")
+    async def migrate(request: Request) -> dict[str, object]:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(400, "expected an object")
+        if body.get("api_key") or body.get("openai_api_key"):
+            raise HTTPException(
+                400,
+                "Do not send an API key here. Run `evalbot import-openai` locally, or upload the export JSON. "
+                "A key is used in that process only and is not stored.",
+            )
+        export = body.get("export")
+        repo = body.get("repo")
+        if not isinstance(export, (dict, list)) or not isinstance(repo, str):
+            raise HTTPException(400, "repo and export are required")
+        number = open_migration_pr(
+            service.hub.bind(None), repo=repo, ref=str(body.get("ref") or "main"), bundle=export
+        )
+        return {"pr": number}
+
+    @api.post("/suite/review")
+    async def suite_review(request: Request) -> dict[str, object]:
+        from evalcore.models import Suite
+
+        body = await request.json()
+        suite = Suite.model_validate(body.get("suite"))
+        updated = apply_review(suite, list(body.get("operations") or []))
+        return {"cases": [case.id for case in updated.cases]}
 
     @api.get("/api/inbox")
     async def inbox() -> list[dict[str, object]]:
