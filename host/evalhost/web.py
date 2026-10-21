@@ -1,0 +1,111 @@
+"""Webhook receiver. Signatures are required. The worker drains the queue in-process unless told not to."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from typing import Any
+
+from fastapi import FastAPI, Header, HTTPException, Request
+
+from .config import NotConfigured, Settings
+from .github import Hub, MemoryGitHub, RestHub, SingleHub
+from .queue import JobQueue
+from .service import Service
+from .state import State
+
+
+def verify_signature(body: bytes, secret: str, header: str | None) -> bool:
+    if not header:
+        return False
+    digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(f"sha256={digest}", header)
+
+
+def create_app(
+    service: Service | None = None,
+    settings: Settings | None = None,
+    *,
+    auto_drain: bool = False,
+) -> FastAPI:
+    cfg = settings or Settings.from_env()
+    if service is None:
+        state_dir = cfg.state_dir
+        hub: Hub = RestHub(cfg) if cfg.app_id and cfg.private_key else SingleHub(MemoryGitHub())
+        service = Service(
+            hub,
+            cfg,
+            JobQueue(state_dir / "jobs.sqlite"),
+            State(state_dir / "state.sqlite"),
+        )
+    api = FastAPI(title="eval host")
+    api.state.service = service
+
+    @api.get("/health")
+    async def health() -> dict[str, str]:
+        return {"ok": "true"}
+
+    @api.post("/webhook")
+    async def webhook(
+        request: Request,
+        x_github_event: str = Header(default=""),
+        x_hub_signature_256: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        body = await request.body()
+        try:
+            secret = cfg.require_webhook_secret()
+        except NotConfigured as exc:
+            raise HTTPException(503, str(exc)) from exc
+        if not verify_signature(body, secret, x_hub_signature_256):
+            raise HTTPException(401, "bad signature")
+        payload = json.loads(body.decode() or "{}")
+        jobs = service.enqueue_event(x_github_event, payload)
+        if auto_drain:
+            await service.drain()
+        return {"enqueued": [job.id for job in jobs]}
+
+    @api.post("/action/result")
+    async def action_result(
+        request: Request, x_eval_action_token: str | None = Header(default=None)
+    ) -> dict[str, str]:
+        try:
+            expected = cfg.require_action_token()
+        except NotConfigured as exc:
+            raise HTTPException(503, str(exc)) from exc
+        if not hmac.compare_digest(expected, x_eval_action_token or ""):
+            raise HTTPException(401, "bad action token")
+        payload = await request.json()
+        service.queue.enqueue(
+            "action_result",
+            {
+                "repo": payload["repo"],
+                "pr": payload["pr"],
+                "base_ref": payload.get("base_ref", "main"),
+                "head_sha": payload["sha"],
+                "run": payload["run"],
+            },
+        )
+        if auto_drain:
+            await service.drain()
+        return {"ok": "true"}
+
+    @api.get("/api/inbox")
+    async def inbox() -> list[dict[str, object]]:
+        return [item.__dict__ for item in service.state.inbox()]
+
+    @api.get("/api/runs")
+    async def runs(repo: str | None = None) -> list[dict[str, object]]:
+        return [item.__dict__ for item in service.state.runs(repo)]
+
+    @api.get("/api/runs/{run_id}")
+    async def one_run(run_id: int) -> dict[str, object]:
+        record = service.state.run(run_id)
+        if record is None:
+            raise HTTPException(404, "no such run")
+        return record.__dict__
+
+    return api
+
+
+app = create_app()

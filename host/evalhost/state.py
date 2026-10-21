@@ -1,0 +1,139 @@
+"""Run history and the 'blocked on you' inbox. SQLite, same file the dashboard can read locally."""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass
+class RunRecord:
+    id: int
+    repo: str
+    pr: int | None
+    sha: str
+    verdict: str
+    infra: bool
+    summary: str
+    scorecard: str
+
+
+@dataclass
+class BlockedItem:
+    id: int
+    repo: str
+    pr: int | None
+    reason: str
+    ask: str
+    resolved: bool
+
+
+class State:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    repo TEXT NOT NULL,
+                    pr INTEGER,
+                    sha TEXT NOT NULL,
+                    verdict TEXT NOT NULL,
+                    infra INTEGER NOT NULL,
+                    summary TEXT NOT NULL,
+                    scorecard TEXT NOT NULL,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS blocked (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    repo TEXT NOT NULL,
+                    pr INTEGER,
+                    reason TEXT NOT NULL,
+                    ask TEXT NOT NULL,
+                    resolved INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def add_run(
+        self, repo: str, pr: int | None, sha: str, verdict: str, infra: bool, summary: str, scorecard: str
+    ) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO runs (repo, pr, sha, verdict, infra, summary, scorecard) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (repo, pr, sha, verdict, int(infra), summary, scorecard),
+            )
+            row_id = cur.lastrowid
+            if row_id is None:
+                raise RuntimeError("run insert did not return an id")
+            return int(row_id)
+
+    def runs(self, repo: str | None = None) -> list[RunRecord]:
+        with self._connect() as conn:
+            if repo:
+                rows = conn.execute("SELECT * FROM runs WHERE repo = ? ORDER BY id DESC", (repo,)).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM runs ORDER BY id DESC").fetchall()
+        return [_run(row) for row in rows]
+
+    def run(self, run_id: int) -> RunRecord | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        return _run(row) if row else None
+
+    def add_blocked(self, repo: str, pr: int | None, reason: str, ask: str) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO blocked (repo, pr, reason, ask) VALUES (?, ?, ?, ?)",
+                (repo, pr, reason, ask),
+            )
+            row_id = cur.lastrowid
+            if row_id is None:
+                raise RuntimeError("blocked insert did not return an id")
+            return int(row_id)
+
+    def resolve_blocked(self, repo: str) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE blocked SET resolved = 1 WHERE repo = ? AND resolved = 0", (repo,))
+
+    def inbox(self, *, include_resolved: bool = False) -> list[BlockedItem]:
+        query = "SELECT * FROM blocked" if include_resolved else "SELECT * FROM blocked WHERE resolved = 0"
+        with self._connect() as conn:
+            rows = conn.execute(query + " ORDER BY id DESC").fetchall()
+        return [
+            BlockedItem(
+                id=int(row["id"]),
+                repo=str(row["repo"]),
+                pr=row["pr"],
+                reason=str(row["reason"]),
+                ask=str(row["ask"]),
+                resolved=bool(row["resolved"]),
+            )
+            for row in rows
+        ]
+
+
+def _run(row: sqlite3.Row) -> RunRecord:
+    return RunRecord(
+        id=int(row["id"]),
+        repo=str(row["repo"]),
+        pr=row["pr"],
+        sha=str(row["sha"]),
+        verdict=str(row["verdict"]),
+        infra=bool(row["infra"]),
+        summary=str(row["summary"]),
+        scorecard=str(row["scorecard"]),
+    )

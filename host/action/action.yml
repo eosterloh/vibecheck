@@ -1,0 +1,51 @@
+name: Eval check
+description: Run the suite inside this network and upload the result to the eval host.
+
+inputs:
+  host_url:
+    description: Base URL of the eval host
+    required: true
+  token:
+    description: EVALHOST_ACTION_TOKEN
+    required: true
+  suite:
+    description: Path to suite.yaml
+    required: false
+    default: .evals/suite.yaml
+  target_url:
+    description: Private endpoint to call from this runner
+    required: true
+  pr:
+    description: Pull request number
+    required: true
+  sha:
+    description: Head SHA
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Run the suite where the endpoint is reachable
+      shell: bash
+      run: |
+        uv run evalbot run --suite "${{ inputs.suite }}" --target-url "${{ inputs.target_url }}" --out "$RUNNER_TEMP/eval-run.json"
+    - name: Upload the run
+      shell: bash
+      env:
+        HOST_URL: ${{ inputs.host_url }}
+        ACTION_TOKEN: ${{ inputs.token }}
+        PR: ${{ inputs.pr }}
+        SHA: ${{ inputs.sha }}
+      run: |
+        python - <<'PY'
+        import json, os, urllib.request
+        run = json.load(open(os.environ["RUNNER_TEMP"] + "/eval-run.json"))
+        repo = os.environ["GITHUB_REPOSITORY"]
+        body = json.dumps({"repo": repo, "pr": int(os.environ["PR"]), "sha": os.environ["SHA"], "run": run}).encode()
+        req = urllib.request.Request(
+            os.environ["HOST_URL"].rstrip("/") + "/action/result",
+            data=body,
+            headers={"Content-Type": "application/json", "X-Eval-Action-Token": os.environ["ACTION_TOKEN"]},
+        )
+        urllib.request.urlopen(req)
+        PY

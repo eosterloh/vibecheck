@@ -11,4 +11,5 @@ build/
 .evals/.cache/
 .evals/runs/
 demo_out/
+.evalhost/
 agent-tools/
