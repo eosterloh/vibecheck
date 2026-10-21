@@ -58,6 +58,8 @@ def _shorten(sentence: str) -> str:
 class AnswerResult:
     answer: str
     chunks: list[Chunk]
+    backend: str = "offline"
+    model: str | None = None
 
 
 class Answerer:
@@ -65,6 +67,23 @@ class Answerer:
         self.settings = settings
         self.retriever = retriever
         self.rng = rng
+
+    async def answer_async(self, question: str) -> AnswerResult:
+        """Prefer the LLM backend when configured; otherwise the deterministic answerer."""
+        k = self.settings.top_k
+        hits = self.retriever.search(question, k) if k > 0 else []
+        chunks = [chunk for chunk, _score in hits]
+        if self.settings.answer_backend == "llm":
+            from rag_app.llm_backend import complete_answer
+
+            produced = await complete_answer(question, chunks, self.settings)
+            if produced is not None:
+                text, model = produced
+                return AnswerResult(text, chunks, backend="llm", model=model)
+        result = self.answer(question)
+        if self.settings.answer_backend == "llm":
+            return AnswerResult(result.answer, result.chunks, backend="fallback")
+        return result
 
     def answer(self, question: str) -> AnswerResult:
         k = self.settings.top_k

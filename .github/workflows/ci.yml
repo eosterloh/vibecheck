@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Manual runs still start when a push was made by a token that GitHub will not use to trigger workflows.
+  workflow_dispatch:
 
 jobs:
   test:

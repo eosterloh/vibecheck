@@ -56,6 +56,8 @@ class Settings:
     base_latency_ms: str = "20-60"
     docs_dir: Path = field(default_factory=default_docs_dir)
     seed: int | None = None
+    # offline: the deterministic answerer. llm: call a model with the retrieved chunks.
+    answer_backend: str = "offline"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -70,6 +72,7 @@ class Settings:
             base_latency_ms=_env_str("BASE_LATENCY_MS", "20-60"),
             docs_dir=Path(docs) if docs is not None else default_docs_dir(),
             seed=_env_int("SEED", 0) if _raw("SEED") is not None else None,
+            answer_backend=_env_str("ANSWER_BACKEND", "offline"),
         )
 
     def variant(self) -> dict[str, object]:
@@ -82,6 +85,7 @@ class Settings:
             "noise": self.noise,
             "base_latency_ms": self.base_latency_ms,
             "seed": self.seed,
+            "answer_backend": self.answer_backend,
         }
 
     def latency_bounds_ms(self) -> tuple[float, float]:
