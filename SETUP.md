@@ -39,7 +39,7 @@ Subscribe to: Pull request, Issue comment, Deployment status, Installation.
 - Set the webhook URL to `https://<your-host>/webhook`.
 - Generate a webhook secret. Put it in `GITHUB_WEBHOOK_SECRET`.
 - Generate a private key. Put the PEM in `GITHUB_APP_PRIVATE_KEY` (newlines as `\n` are accepted). Put the numeric App id in `GITHUB_APP_ID`.
-- `evalhost serve` refuses to listen without the webhook secret.
+- `evalhost serve` refuses to listen without the webhook secret. It drains the job queue in-process. Set `EVALHOST_WORKER=external` and run `evalhost work` when the worker is a separate process. `MODAL_TOKEN_ID` is optional and is not required for the local worker.
 
 `evalhost permissions` prints the same table.
 
@@ -70,6 +70,7 @@ Until `DATABASE_URL` is set, the dashboard uses a local file under `.dashboard-d
 Prices the code enforces: **Free $0 / 50 pull request runs / $5 judge budget**, **Team $49 / 500 / $100**, **Scale $199 / 5000 / $1000**. Create matching Products and Prices in Stripe test mode. Put the price ids in your own notes; the host does not hard-code Stripe price ids.
 
 - `STRIPE_SECRET_KEY` — test secret key. Without it, checkout raises and no charge is attempted.
+- `STRIPE_PRICE_TEAM` and `STRIPE_PRICE_SCALE` — the Stripe price ids for the $49 and $199 plans. Checkout calls `POST /v1/checkout/sessions` and returns Stripe's URL.
 - `STRIPE_WEBHOOK_SECRET` — signing secret for `POST /stripe/webhook`.
 - On `checkout.session.completed`, metadata must include `plan` (`team` or `scale`) and `repo` (`owner/name`). The webhook updates the plan. It does not store card data.
 

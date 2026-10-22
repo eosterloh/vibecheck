@@ -11,3 +11,30 @@ export function authorizeUrl(origin: string): string | null {
 export function oauthConfigured(): boolean {
   return Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
 }
+
+type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+export async function exchangeCode(code: string, fetchImpl: FetchLike = fetch): Promise<{ login: string }> {
+  const clientId = process.env.GITHUB_CLIENT_ID;
+  const clientSecret = process.env.GITHUB_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    throw new Error("GitHub OAuth is not configured");
+  }
+  const tokenResponse = await fetchImpl("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
+  });
+  const token = (await tokenResponse.json()) as { access_token?: string };
+  if (!token.access_token) {
+    throw new Error("GitHub did not return a token");
+  }
+  const userResponse = await fetchImpl("https://api.github.com/user", {
+    headers: { Authorization: `Bearer ${token.access_token}`, Accept: "application/vnd.github+json" },
+  });
+  const user = (await userResponse.json()) as { login?: string };
+  if (!user.login) {
+    throw new Error("GitHub did not return a login");
+  }
+  return { login: user.login };
+}

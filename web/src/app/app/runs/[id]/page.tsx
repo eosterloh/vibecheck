@@ -1,12 +1,19 @@
 import { notFound } from "next/navigation";
 
-import { getStore } from "@/lib/store";
+import { fromHost } from "@/lib/host";
+import { getStore, type RunRow } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
 export default async function RunPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const run = await getStore().run(Number(id));
+  const remote = await fromHost<RunRow & { detail?: string }>(`/api/runs/${id}`);
+  const run = remote
+    ? {
+        ...remote,
+        cases: remote.cases?.length ? remote.cases : remote.detail ? (JSON.parse(remote.detail) as RunRow["cases"]) : [],
+      }
+    : await getStore().run(Number(id));
   if (!run) notFound();
   return (
     <>

@@ -91,11 +91,51 @@ def plan_from_event(event: dict[str, object]) -> str | None:
     return None
 
 
-def checkout_url(plan_name: str) -> str:
+def checkout_url(
+    plan_name: str,
+    *,
+    repo: str,
+    success_url: str,
+    cancel_url: str,
+    client: object | None = None,
+) -> str:
+    """Create a Stripe Checkout Session. No key means no request and no charge."""
     if plan_name not in PLANS:
         raise ValueError(f"unknown plan {plan_name}")
-    if not os.environ.get("STRIPE_SECRET_KEY"):
+    secret = os.environ.get("STRIPE_SECRET_KEY")
+    price = os.environ.get(f"STRIPE_PRICE_{plan_name.upper()}")
+    if not secret:
         raise NotConfigured(
             "STRIPE_SECRET_KEY is not set, so checkout is not available. See SETUP.md. No charge was attempted."
         )
-    return f"https://billing.example/checkout?plan={plan_name}"
+    if not price:
+        raise NotConfigured(
+            f"STRIPE_PRICE_{plan_name.upper()} is not set. Create the price in Stripe test mode. See SETUP.md."
+        )
+    import httpx
+
+    owns = client is None
+    http = client if isinstance(client, httpx.Client) else httpx.Client(timeout=30.0)
+    try:
+        response = http.post(
+            "https://api.stripe.com/v1/checkout/sessions",
+            auth=(secret, ""),
+            data={
+                "mode": "subscription",
+                "success_url": success_url,
+                "cancel_url": cancel_url,
+                "line_items[0][price]": price,
+                "line_items[0][quantity]": "1",
+                "metadata[plan]": plan_name,
+                "metadata[repo]": repo,
+            },
+        )
+    finally:
+        if owns:
+            http.close()
+    if response.status_code >= 400:
+        raise RuntimeError(f"Stripe checkout failed: {response.status_code}")
+    url = response.json().get("url")
+    if not isinstance(url, str) or not url:
+        raise RuntimeError("Stripe did not return a checkout URL")
+    return url

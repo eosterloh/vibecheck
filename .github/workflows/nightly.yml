@@ -1,0 +1,20 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - name: fresh repo to a failing pull request
+        run: uv run pytest -q host/tests/test_e2e_flow.py
+      - name: pass, blocked, and latency variants
+        run: uv run python demos/acceptance.py --quick

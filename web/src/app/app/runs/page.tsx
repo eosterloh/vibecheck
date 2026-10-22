@@ -1,9 +1,18 @@
-import { getStore } from "@/lib/store";
+import { fromHost } from "@/lib/host";
+import { getStore, type RunRow } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
+function withCases(rows: Array<RunRow & { detail?: string }>): RunRow[] {
+  return rows.map((row) => ({
+    ...row,
+    cases: row.cases?.length ? row.cases : row.detail ? (JSON.parse(row.detail) as RunRow["cases"]) : [],
+  }));
+}
+
 export default async function RunsPage() {
-  const runs = await getStore().runs();
+  const remote = await fromHost<Array<RunRow & { detail?: string }>>("/api/runs");
+  const runs = remote ? withCases(remote) : await getStore().runs();
   return (
     <>
       <h1>Runs</h1>

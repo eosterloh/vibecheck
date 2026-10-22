@@ -23,6 +23,26 @@ def serve(port: int = typer.Option(8787, "--port")) -> None:
 
 
 @app.command()
+def work() -> None:
+    """Drain the queue until stopped. This is the process a separate worker (or Modal) runs."""
+    import asyncio
+
+    from .config import Settings
+    from .web import create_app
+
+    settings = Settings.from_env()
+    api = create_app(None, settings, start_worker=False)
+    service = api.state.service
+
+    async def _forever() -> None:
+        while True:
+            await service.drain(limit=10)
+            await asyncio.sleep(0.4)
+
+    asyncio.run(_forever())
+
+
+@app.command()
 def permissions() -> None:
     """Print the GitHub App permission set this host needs."""
     from .github import APP_EVENTS, APP_PERMISSIONS

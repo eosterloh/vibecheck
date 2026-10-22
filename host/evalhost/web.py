@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -14,7 +18,7 @@ from .config import NotConfigured, Settings
 from .github import Hub, MemoryGitHub, RestHub, SingleHub
 from .migrate import open_migration_pr
 from .queue import JobQueue
-from .review import apply_review
+from .review import apply_review, commit_review
 from .service import Service
 from .state import State
 
@@ -26,11 +30,18 @@ def verify_signature(body: bytes, secret: str, header: str | None) -> bool:
     return hmac.compare_digest(f"sha256={digest}", header)
 
 
+async def _pump(worker: Service) -> None:
+    while True:
+        await worker.drain(limit=10)
+        await asyncio.sleep(0.4)
+
+
 def create_app(
     service: Service | None = None,
     settings: Settings | None = None,
     *,
     auto_drain: bool = False,
+    start_worker: bool = False,
 ) -> FastAPI:
     cfg = settings or Settings.from_env()
     if service is None:
@@ -42,15 +53,25 @@ def create_app(
             JobQueue(state_dir / "jobs.sqlite"),
             State(state_dir / "state.sqlite"),
         )
-    api = FastAPI(title="eval host")
+
+    @asynccontextmanager
+    async def lifespan(_api: FastAPI) -> AsyncIterator[None]:
+        task: asyncio.Task[None] | None = None
+        if start_worker:
+            task = asyncio.create_task(_pump(service))
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+
+    api = FastAPI(title="eval host", lifespan=lifespan)
     api.state.service = service
 
     @api.post("/stripe/webhook")
     async def stripe_webhook(
         request: Request, stripe_signature: str | None = Header(default=None)
     ) -> dict[str, object]:
-        import os
-
         secret = os.environ.get("STRIPE_WEBHOOK_SECRET")
         if not secret:
             raise HTTPException(
@@ -143,9 +164,23 @@ def create_app(
         from evalcore.models import Suite
 
         body = await request.json()
+        operations = list(body.get("operations") or [])
+        repo = body.get("repo")
+        if isinstance(repo, str):
+            number = commit_review(
+                service.hub.bind(None),
+                repo=repo,
+                ref=str(body.get("ref") or "main"),
+                operations=operations,
+            )
+            return {"pr": number}
         suite = Suite.model_validate(body.get("suite"))
-        updated = apply_review(suite, list(body.get("operations") or []))
+        updated = apply_review(suite, operations)
         return {"cases": [case.id for case in updated.cases]}
+
+    @api.get("/api/setup")
+    async def setup(repo: str | None = None) -> list[dict[str, object]]:
+        return [item.__dict__ for item in service.state.events(repo)]
 
     @api.get("/api/inbox")
     async def inbox() -> list[dict[str, object]]:
@@ -165,4 +200,4 @@ def create_app(
     return api
 
 
-app = create_app()
+app = create_app(start_worker=Settings.from_env().inline_worker)
