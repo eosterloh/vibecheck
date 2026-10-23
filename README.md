@@ -216,13 +216,25 @@ demos/broken_variants.yaml   TOP_K=1, degraded prompt, small model, +500 ms, no-
 demos/acceptance.py          end-to-end acceptance run
 ```
 
+## GitHub App host
+
+`evalhost` (package under `host/`) receives webhooks, runs the setup agent, and posts a sticky
+scorecard plus a check run. It loads `.evals/suite.yaml` from the base branch. A pull request that
+changes the suite, the gate, or the cases is an infra error. The preview URL comes from a deployment
+event or a reply, and private or metadata addresses are refused unless `EVALHOST_ALLOW_PRIVATE=1`.
+
+`/rerun` and `/accept` are the only commands. `/accept` rolls the latest uploaded run into the baseline
+on the base branch when the suite hash still matches. Credentials are environment variables; see `SETUP.md`
+once you are ready to register the GitHub App. Until then, `MemoryGitHub` covers the same flow in tests.
+
+```bash
+uv run evalhost permissions
+GITHUB_WEBHOOK_SECRET=dev uv run evalhost serve
+```
+
 ## What's not here yet
 
-These are in weeks 2 to 4 of the plan and out of scope for this slice:
-
-- GitHub App, webhooks, the setup agent that finds the endpoint and opens a setup PR, sticky PR
-  comments and check runs, `/rerun` and `/accept` slash commands, preview-URL detection
-- Dashboard (Next.js, Neon), encrypted secrets, SSRF guard, Stripe billing, budget caps
+- Dashboard (Next.js, Neon), encrypted secrets at rest, Stripe billing, budget caps
 - Publishing the importer to PyPI
 
 Defaults I picked where the plan left things open:
