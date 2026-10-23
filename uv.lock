@@ -2621,6 +2621,7 @@ name = "rag-app"
 version = "0.1.0"
 source = { editable = "demos/rag_app" }
 dependencies = [
+    { name = "evalcore" },
     { name = "fastapi" },
     { name = "numpy" },
     { name = "uvicorn" },
@@ -2628,6 +2629,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "evalcore", editable = "core" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "uvicorn", specifier = ">=0.30" },

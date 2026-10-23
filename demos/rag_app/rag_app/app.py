@@ -35,7 +35,9 @@ class AskOut(BaseModel):
     variant: dict[str, object]
 
 
-def _model_name(settings: Settings) -> str:
+def _model_name(settings: Settings, result_model: str | None = None) -> str:
+    if result_model:
+        return result_model
     kind = "small" if settings.model == "small" else "standard"
     return f"parcelpath-offline-{kind}"
 
@@ -82,12 +84,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         delay = _delay_s(resolved, latency_rng)
         if delay > 0:
             await asyncio.sleep(delay)
-        result = answerer.answer(body.question)
+        result = await answerer.answer_async(body.question)
         return AskOut(
             answer=result.answer,
             sources=_sources(result.chunks),
-            model=_model_name(resolved),
-            variant=resolved.variant(),
+            model=_model_name(resolved, result.model),
+            variant={**resolved.variant(), "backend": result.backend},
         )
 
     @api.post("/ask/stream")
@@ -95,7 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         delay = _delay_s(resolved, latency_rng)
         if delay > 0:
             await asyncio.sleep(delay)
-        result = answerer.answer(body.question)
+        result = await answerer.answer_async(body.question)
 
         async def events() -> AsyncIterator[str]:
             for delta in _deltas(result.answer):

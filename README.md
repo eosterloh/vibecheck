@@ -36,7 +36,9 @@ Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 
-# Start the demo app: a small RAG docs assistant for "Parcelpath", a fictional shipping API
+# Start the demo app: a small RAG docs assistant for "Parcelpath", a fictional shipping API.
+# ANSWER_BACKEND=llm uses a real model (LiteLLM) over the same retriever. With no key it
+# falls back to the deterministic answerer, which is what the acceptance script uses.
 uv run python -m rag_app --port 8851 &
 
 # Generate a suite from its docs and six real user questions.

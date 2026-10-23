@@ -548,9 +548,14 @@ def calibrate(
     judge: str = typer.Option("default", "--judge"),
     samples: int = typer.Option(2, "--samples"),
     out: Path = typer.Option(Path("core/calibration/REPORT.md"), "--out"),
+    check: bool = typer.Option(
+        False,
+        "--check",
+        help="Exit 1 when faithfulness/correctness κ or injection detection miss the week-1 targets.",
+    ),
 ) -> None:
     """Score hand-labelled cases with the judge; report accuracy, Cohen's κ, Spearman, injection detection."""
-    from .calibration import run_calibration
+    from .calibration import run_calibration, target_failures
 
     model = llm.resolve_model(judge)
     err.print(f"[dim]{_judge_note(model)}[/dim]")
@@ -558,6 +563,12 @@ def calibrate(
     out.write_text(report.markdown)
     console.print(report.markdown, markup=False, highlight=False)
     console.print(f"[green]wrote {out}[/green]")
+    if check:
+        missed = target_failures(report)
+        if missed:
+            for item in missed:
+                err.print(f"[bold red]below target:[/bold red] {item}")
+            raise typer.Exit(1)
 
 
 @app.command()

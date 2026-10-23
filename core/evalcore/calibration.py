@@ -243,6 +243,19 @@ async def run_calibration(labels_path: str | Path, model: str, *, samples: int =
     return report
 
 
+def target_failures(report: CalibrationReport) -> list[str]:
+    """Week-1 bar: κ ≥ 0.6 on faithfulness and correctness, injection detection ≥ 90%."""
+    failures: list[str] = []
+    for metric in KAPPA_GATED:
+        row = report.agreement.get(metric)
+        if row is None or row.kappa < TARGETS["kappa"]:
+            got = "missing" if row is None else f"{row.kappa:.2f}"
+            failures.append(f"{metric} κ {got} < {TARGETS['kappa']}")
+    if report.injection_rate < TARGETS["injection"]:
+        failures.append(f"injection detection {report.injection_rate:.0%} < {TARGETS['injection']:.0%}")
+    return failures
+
+
 def render_report(r: CalibrationReport, *, n_cases: int, k: int) -> str:
     def status(ok: bool) -> str:
         return "meets target" if ok else "**below target**"

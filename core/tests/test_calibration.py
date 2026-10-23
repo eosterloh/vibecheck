@@ -12,6 +12,7 @@ from evalcore.calibration import (
     make_injections,
     run_calibration,
     spearman,
+    target_failures,
 )
 
 LABELS = Path(__file__).resolve().parents[1] / "calibration" / "labels.jsonl"
@@ -64,6 +65,7 @@ async def test_offline_calibration_runs(tmp_path: Path) -> None:
     assert "# Judge calibration report" in report.markdown
     for m in report.agreement.values():
         assert 0.0 <= m.accuracy <= 1.0
+    assert target_failures(report) == []
 
 
 def test_load_labels_rejects_missing_labels(tmp_path: Path) -> None:
