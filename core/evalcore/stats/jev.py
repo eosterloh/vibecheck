@@ -104,6 +104,7 @@ def build_payload(
             {
                 "metric": v.metric,
                 "gated": v.gated,
+                "direction": cfg.directions.get(v.metric, "lower" if v.metric == "latency" else "higher"),
                 "base_mean": round(v.base_mean, 4),
                 "pr_mean": round(v.pr_mean, 4),
                 "delta": round(v.delta, 4),

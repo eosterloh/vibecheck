@@ -1,0 +1,17 @@
+.git
+.venv
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.hypothesis
+**/__pycache__
+**/*.pyc
+web/node_modules
+web/.next
+demo_out
+.evalhost
+.dashboard-data
+agent-tools
+*.pem
+.env
+.env.*

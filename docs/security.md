@@ -13,5 +13,6 @@ A pull request can change `suite.yaml`. The host does not trust that file.
 - Dashboard secrets are AES-256-GCM. The key is `SECRET_BOX_KEY` and is not stored next to the ciphertext.
 - Stripe webhook bodies are checked with `STRIPE_WEBHOOK_SECRET`. No card data is stored.
 - jev cannot raise a verdict above the stats gate.
+- Ingest tokens are per repository. SQLite stores the SHA-256 digest and an 8-hex prefix. The plaintext is returned once at mint time. `EVALHOST_ACTION_TOKEN` mints and revokes those tokens and authorizes `POST /action/result`. `POST /ingest/results` requires `Authorization: Bearer` with the per-repo token, and the body `repo` must be the repository that token was minted for.
 
 `EVALHOST_ALLOW_PRIVATE=1` is for local tests only.

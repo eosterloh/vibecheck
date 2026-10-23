@@ -16,11 +16,32 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from .billing import plan_from_event, verify_stripe_signature
 from .config import NotConfigured, Settings
 from .github import Hub, MemoryGitHub, RestHub, SingleHub
+from .ingest import parse_results
 from .migrate import open_migration_pr
 from .queue import JobQueue
 from .review import apply_review, commit_review
 from .service import Service
 from .state import State
+from .tokens import PREFIX_RE, issue_ingest_token, repo_for_ingest_token
+
+
+def _action_token_or_401(cfg: Settings, presented: str | None) -> None:
+    try:
+        expected = cfg.require_action_token()
+    except NotConfigured as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if not hmac.compare_digest(expected, presented or ""):
+        raise HTTPException(401, "bad action token")
+
+
+def _bearer(authorization: str | None) -> str | None:
+    if not authorization:
+        return None
+    scheme, _, rest = authorization.partition(" ")
+    token = rest.strip()
+    if scheme.lower() != "bearer" or not token or any(ch.isspace() for ch in token):
+        return None
+    return token
 
 
 def verify_signature(body: bytes, secret: str, header: str | None) -> bool:
@@ -93,7 +114,7 @@ def create_app(
 
     @api.get("/health")
     async def health() -> dict[str, str]:
-        return {"ok": "true"}
+        return {"ok": "true", "service": "evalhost"}
 
     @api.post("/webhook")
     async def webhook(
@@ -118,12 +139,7 @@ def create_app(
     async def action_result(
         request: Request, x_eval_action_token: str | None = Header(default=None)
     ) -> dict[str, str]:
-        try:
-            expected = cfg.require_action_token()
-        except NotConfigured as exc:
-            raise HTTPException(503, str(exc)) from exc
-        if not hmac.compare_digest(expected, x_eval_action_token or ""):
-            raise HTTPException(401, "bad action token")
+        _action_token_or_401(cfg, x_eval_action_token)
         payload = await request.json()
         service.queue.enqueue(
             "action_result",
@@ -138,6 +154,57 @@ def create_app(
         if auto_drain:
             await service.drain()
         return {"ok": "true"}
+
+    @api.post("/ingest/tokens")
+    async def mint_ingest_token(
+        request: Request, x_eval_action_token: str | None = Header(default=None)
+    ) -> dict[str, str]:
+        """Mint a per-repo token. The plaintext is returned once and is not stored."""
+        _action_token_or_401(cfg, x_eval_action_token)
+        body = await request.json()
+        repo = body.get("repo") if isinstance(body, dict) else None
+        if not isinstance(repo, str):
+            raise HTTPException(400, "repo must be owner/name")
+        try:
+            token, prefix = issue_ingest_token(service.state, repo)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"token": token, "prefix": prefix, "repo": repo}
+
+    @api.delete("/ingest/tokens/{prefix}")
+    async def revoke_ingest_token(
+        prefix: str, x_eval_action_token: str | None = Header(default=None)
+    ) -> dict[str, object]:
+        _action_token_or_401(cfg, x_eval_action_token)
+        if not PREFIX_RE.fullmatch(prefix):
+            raise HTTPException(400, "prefix must be 8 hex characters")
+        removed = service.state.revoke_ingest_prefix(prefix)
+        if removed == 0:
+            raise HTTPException(404, "no token with that prefix")
+        return {"revoked": removed}
+
+    @api.post("/ingest/results")
+    async def ingest_results(
+        request: Request, authorization: str | None = Header(default=None)
+    ) -> dict[str, object]:
+        """Accept external-results/v1. Auth header: ``Authorization: Bearer <per-repo token>``."""
+        token = _bearer(authorization)
+        if token is None:
+            raise HTTPException(401, "Authorization: Bearer <ingest token> is required")
+        repo = repo_for_ingest_token(service.state, token)
+        if repo is None:
+            raise HTTPException(401, "bad ingest token")
+        try:
+            payload = await request.json()
+        except json.JSONDecodeError as exc:
+            raise HTTPException(400, "invalid JSON") from exc
+        try:
+            doc = parse_results(payload)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if doc.repo != repo:
+            raise HTTPException(403, "ingest token is for a different repo")
+        return service.ingest(doc)
 
     @api.post("/migrate")
     async def migrate(request: Request) -> dict[str, object]:

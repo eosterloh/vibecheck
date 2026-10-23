@@ -45,6 +45,14 @@ class BlockedItem:
     resolved: bool
 
 
+@dataclass
+class IngestTokenRecord:
+    repo: str
+    prefix: str
+    token_hash: str
+    created_at: str
+
+
 class State:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -106,6 +114,48 @@ class State:
                     ask TEXT NOT NULL,
                     resolved INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS installations (
+                    repo TEXT PRIMARY KEY,
+                    installation_id INTEGER NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ingest_tokens (
+                    token_hash TEXT PRIMARY KEY,
+                    repo TEXT NOT NULL,
+                    prefix TEXT NOT NULL,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS external_baselines (
+                    repo TEXT NOT NULL,
+                    suite TEXT NOT NULL,
+                    base_ref TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    sha TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (repo, suite, base_ref, run_id)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ingest_receipts (
+                    repo TEXT NOT NULL,
+                    pr INTEGER NOT NULL,
+                    run_id TEXT NOT NULL,
+                    PRIMARY KEY (repo, pr, run_id)
                 )
                 """
             )
@@ -233,6 +283,122 @@ class State:
                 "SELECT payload FROM latest_runs WHERE repo = ? AND pr = ?", (repo, pr)
             ).fetchone()
         return str(row["payload"]) if row else None
+
+    def set_installation(self, repo: str, installation_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO installations (repo, installation_id) VALUES (?, ?)
+                ON CONFLICT(repo) DO UPDATE SET installation_id = excluded.installation_id
+                """,
+                (repo, installation_id),
+            )
+
+    def installation_id(self, repo: str) -> int | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT installation_id FROM installations WHERE repo = ?", (repo,)).fetchone()
+        return int(row["installation_id"]) if row else None
+
+    def insert_ingest_token(self, repo: str, token_hash: str, prefix: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO ingest_tokens (token_hash, repo, prefix) VALUES (?, ?, ?)",
+                (token_hash, repo, prefix),
+            )
+
+    def find_ingest_token(self, token_hash: str) -> tuple[str, str] | None:
+        """Return ``(stored_hash, repo)`` for a SHA-256 hex digest. The plaintext is not stored."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT token_hash, repo FROM ingest_tokens WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+        if row is None:
+            return None
+        return str(row["token_hash"]), str(row["repo"])
+
+    def ingest_tokens(self) -> list[IngestTokenRecord]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT repo, prefix, token_hash, created_at FROM ingest_tokens ORDER BY created_at, prefix"
+            ).fetchall()
+        return [
+            IngestTokenRecord(
+                repo=str(row["repo"]),
+                prefix=str(row["prefix"]),
+                token_hash=str(row["token_hash"]),
+                created_at=str(row["created_at"] or ""),
+            )
+            for row in rows
+        ]
+
+    def revoke_ingest_prefix(self, prefix: str) -> int:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM ingest_tokens WHERE prefix = ?", (prefix,))
+            return int(cur.rowcount)
+
+    def save_external_baseline(
+        self,
+        repo: str,
+        suite: str,
+        base_ref: str,
+        run_id: str,
+        sha: str,
+        payload: str,
+        *,
+        keep: int,
+    ) -> int:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO external_baselines (repo, suite, base_ref, run_id, sha, payload)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(repo, suite, base_ref, run_id)
+                DO UPDATE SET sha = excluded.sha, payload = excluded.payload, created_at = CURRENT_TIMESTAMP
+                """,
+                (repo, suite, base_ref, run_id, sha, payload),
+            )
+            conn.execute(
+                """
+                DELETE FROM external_baselines
+                WHERE repo = ? AND suite = ? AND base_ref = ? AND run_id NOT IN (
+                    SELECT run_id FROM external_baselines
+                    WHERE repo = ? AND suite = ? AND base_ref = ?
+                    ORDER BY created_at DESC, rowid DESC
+                    LIMIT ?
+                )
+                """,
+                (repo, suite, base_ref, repo, suite, base_ref, keep),
+            )
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS n FROM external_baselines
+                WHERE repo = ? AND suite = ? AND base_ref = ?
+                """,
+                (repo, suite, base_ref),
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def external_baseline_payloads(self, repo: str, suite: str, base_ref: str) -> list[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT payload FROM external_baselines
+                WHERE repo = ? AND suite = ? AND base_ref = ?
+                ORDER BY created_at ASC, rowid ASC
+                """,
+                (repo, suite, base_ref),
+            ).fetchall()
+        return [str(row["payload"]) for row in rows]
+
+    def claim_ingest(self, repo: str, pr: int, run_id: str) -> bool:
+        """True the first time this pull-request run is counted against the plan."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO ingest_receipts (repo, pr, run_id) VALUES (?, ?, ?)",
+                (repo, pr, run_id),
+            )
+            return cur.rowcount == 1
 
     def record_usage(self, repo: str, cost_usd: float) -> None:
         current = self.usage(repo)

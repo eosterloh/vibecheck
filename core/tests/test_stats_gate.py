@@ -498,3 +498,41 @@ def test_empty_runs_raise() -> None:
         StatsGate().decide([], [run], cfg)
     with pytest.raises(ValueError, match="non-empty"):
         StatsGate().decide([run], [], cfg)
+
+
+def test_lower_better_metric_fails_when_it_increases() -> None:
+    result = StatsGate().decide(
+        _baseline({"false_approvals": [0.1] * 8}),
+        [make_run({"false_approvals": [0.5] * 8}, run_id="p")],
+        _cfg(gated=["false_approvals"], directions={"false_approvals": "lower"}),
+        metrics=["false_approvals"],
+    )
+    verdict = result.metrics[0]
+    assert result.verdict == "fail"
+    assert verdict.verdict == "fail"
+    assert verdict.base_mean == pytest.approx(0.1)
+    assert verdict.pr_mean == pytest.approx(0.5)
+    assert verdict.delta == pytest.approx(0.4)
+    assert verdict.ci_low > 0
+    assert verdict.cited_cases
+    assert verdict.cited_cases[0].delta > 0
+
+
+def test_lower_better_metric_passes_when_unchanged_and_improves_when_it_drops() -> None:
+    held = StatsGate().decide(
+        _baseline({"false_approvals": [0.2] * 8}),
+        [make_run({"false_approvals": [0.2] * 8}, run_id="p")],
+        _cfg(gated=["false_approvals"], directions={"false_approvals": "lower"}),
+        metrics=["false_approvals"],
+    )
+    assert held.verdict == "pass"
+    assert held.metrics[0].delta == pytest.approx(0.0)
+    better = StatsGate().decide(
+        _baseline({"false_approvals": [0.8] * 8}),
+        [make_run({"false_approvals": [0.1] * 8}, run_id="p")],
+        _cfg(gated=["false_approvals"], directions={"false_approvals": "lower"}),
+        metrics=["false_approvals"],
+    )
+    assert better.verdict == "pass"
+    assert better.metrics[0].improved
+    assert better.metrics[0].delta < 0

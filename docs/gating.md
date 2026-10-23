@@ -13,3 +13,7 @@ Missing data does not pass. A gated metric with no paired cases, a large share o
 The letter on the scorecard: **A** improved, **B** within noise, **C** warning, **F** real regression, **I** infra error (not a pass).
 
 The GitHub App loads `.evals/suite.yaml` from the **base** branch. A pull request that changes cases, metrics, the judge, or the gate config is an infra error. The preview URL is chosen by the host from the deployment, not by the suite file.
+
+`gate.directions` maps a metric to `higher` or `lower`. Higher means a drop is a regression. Lower means an increase is a regression. The scorecard prints the raw means. `latency` ignores the map and keeps the p95 rule (plus 20% and plus 200 ms).
+
+External results ([ingest.md](ingest.md)) always decide with the stats rule. A `hard_fail` predicate is applied after that verdict and fails the check when the run-level value or any per-case value trips it. jev cannot clear that fail.

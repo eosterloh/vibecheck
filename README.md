@@ -5,6 +5,7 @@ It writes an eval suite, runs it, and fails a PR only when a quality drop is lar
 You don't need an SDK or any eval code.
 
 This repo is the engine, the GitHub App host, and the dashboard. Going live (App registration, Neon, Stripe, and why Actions has not run) is [SETUP.md](SETUP.md).
+A repository that already has an eval suite posts results through [docs/ingest.md](docs/ingest.md). What is built, and what is left before launch, is [ROADMAP.md](ROADMAP.md).
 Code uses neutral identifiers: the package is `evalcore`, the CLI is `evalbot`, and suites live in `.evals/`.
 
 ## What it does
