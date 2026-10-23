@@ -24,3 +24,19 @@ jobs:
         run: uv run pytest -q
       - name: acceptance (demo app + broken variants, offline judges)
         run: uv run python demos/acceptance.py --quick
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install
+      - name: vitest
+        run: npm test
+      - name: next build
+        run: npm run build

@@ -12,4 +12,7 @@ build/
 .evals/runs/
 demo_out/
 .evalhost/
+.dashboard-data/
+web/node_modules/
+web/.next/
 agent-tools/

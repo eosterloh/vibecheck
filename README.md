@@ -232,9 +232,20 @@ uv run evalhost permissions
 GITHUB_WEBHOOK_SECRET=dev uv run evalhost serve
 ```
 
+## Dashboard
+
+`web/` is a Next.js app. Without `DATABASE_URL` it reads a local file store (setup status, the blocked inbox,
+run history, and case detail). With Neon, Drizzle's schema is in `web/src/db/schema.ts`. GitHub OAuth and
+`SECRET_BOX_KEY` stay empty until SETUP.md is done. Secrets are AES-GCM ciphertext. The migrate page does
+not accept an API key.
+
+```bash
+cd web && npm install && npm test && npm run build
+```
+
 ## What's not here yet
 
-- Dashboard (Next.js, Neon), encrypted secrets at rest, Stripe billing, budget caps
+- Stripe billing and budget caps
 - Publishing the importer to PyPI
 
 Defaults I picked where the plan left things open:
