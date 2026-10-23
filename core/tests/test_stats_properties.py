@@ -100,6 +100,62 @@ def test_injected_shift_always_fails(data: tuple[list[list[float]], list[float]]
     assert result.verdict == "fail"
 
 
+def _binary_run(values: list[float], run_id: str) -> RunResult:
+    cases = [
+        CaseResult(
+            case_id=f"c{i}",
+            response=Response(answer="a", latency_ms=40.0),
+            scores={"faithfulness": Score(value=float(v), samples=[float(v)])},
+        )
+        for i, v in enumerate(values)
+    ]
+    return RunResult(run_id=run_id, suite_name="suite", suite_hash="h", target="t", cases=cases)
+
+
+def _noop_nonpass_rate(*, cached: bool, n_sims: int = 160, seed: int = 0) -> float:
+    """Share of no-change binary gates that are not pass.
+
+    40 cases, 3 baseline runs, 1 PR run. ``cached`` repeats the first baseline draw so the
+    run SD and the judge SD are both zero, which is what a judge cache does.
+    """
+    rng = np.random.default_rng(seed)
+    cfg = GateConfig(bootstrap=200, gated=["faithfulness"])
+    nonpass = 0
+    for i in range(n_sims):
+        draws = [(rng.random(40) < 0.7).astype(float) for _ in range(4)]
+        if cached:
+            draws[1] = draws[0]
+            draws[2] = draws[0]
+        base = [_binary_run(draws[k].tolist(), f"b{k}") for k in range(3)]
+        pr = [_binary_run(draws[3].tolist(), "p")]
+        result = StatsGate().decide(base, pr, cfg, metrics=["faithfulness"], seed=i)
+        if result.verdict != "pass":
+            nonpass += 1
+    return nonpass / n_sims
+
+
+def test_binary_noop_false_positive_rate_stays_under_ten_percent() -> None:
+    independent = _noop_nonpass_rate(cached=False)
+    cached = _noop_nonpass_rate(cached=True, seed=1)
+    assert independent <= 0.10, independent
+    assert cached <= 0.10, cached
+
+
+def test_clear_binary_regression_still_fails() -> None:
+    base_vals = [1.0] * 40
+    pr_vals = [0.0] * 16 + [1.0] * 24
+    base = [_binary_run(base_vals, f"b{i}") for i in range(3)]
+    result = StatsGate().decide(
+        base,
+        [_binary_run(pr_vals, "p")],
+        GateConfig(bootstrap=300, gated=["faithfulness"]),
+        metrics=["faithfulness"],
+    )
+    mv = next(m for m in result.metrics if m.metric == "faithfulness")
+    assert mv.verdict == "fail"
+    assert result.verdict == "fail"
+
+
 def test_percentile_ci_covers_about_95_percent() -> None:
     rng = np.random.default_rng(12345)
     n = 40

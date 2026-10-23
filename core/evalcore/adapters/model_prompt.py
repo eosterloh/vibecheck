@@ -7,13 +7,14 @@ import time
 from types import TracebackType
 from typing import Any, Self
 
-from jinja2 import ChainableUndefined, Environment
+from jinja2 import ChainableUndefined
+from jinja2.sandbox import SandboxedEnvironment
 
 from evalcore import llm
 
 from ..models import Case, ModelPromptTarget, Response
 
-_JINJA = Environment(undefined=ChainableUndefined, autoescape=False)
+_JINJA = SandboxedEnvironment(undefined=ChainableUndefined, autoescape=False)
 
 
 def _elapsed_ms(start: float) -> float:

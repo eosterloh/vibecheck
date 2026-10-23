@@ -82,6 +82,11 @@ def render_markdown(gate: GateResult, *, pr: list[RunResult] | None = None) -> s
         f"**{gate.suite_name}** · PR ({gate.pr_runs} run{'s' if gate.pr_runs != 1 else ''}) vs baseline "
         f"({gate.base_runs} runs) · decided by {decided}{conf}"
     )
+    if gate.infra:
+        lines.append("")
+        lines.append(
+            "**Infra error (exit 3).** Missing or incomparable data, so this comparison is not a pass."
+        )
     lines += [
         "",
         "| Metric | Baseline | PR | Δ | 95% CI | Noise floor | Verdict |",
@@ -180,6 +185,8 @@ def print_gate(console: Console, gate: GateResult) -> None:
             ),
         )
     console.print(table)
+    if gate.infra:
+        console.print("[bold red]infra error (exit 3)[/bold red]: missing or incomparable data, not a pass")
     decided = "jev" if gate.decider == "jev" else "stats rule"
     console.print(
         Text(headline(gate), style=_STYLE[gate.verdict]), Text(f"  (decided by {decided})", style="dim")

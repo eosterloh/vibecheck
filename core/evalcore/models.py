@@ -61,6 +61,12 @@ class HttpTarget(_Model):
     concurrency: int = 4
     timeout_s: float = 60.0
     retries: int = 2
+    # Names that may be interpolated from the environment into the URL and headers.
+    # Empty means any non-credential variable. Credential names still need EVALBOT_ALLOWED_ENV.
+    allowed_env: list[str] = Field(default_factory=list)
+    # Hosts this target may call. Empty means no suite-level pin.
+    # EVALBOT_ALLOWED_HOSTS, when set, is a ceiling the suite cannot widen.
+    allowed_hosts: list[str] = Field(default_factory=list)
 
 
 class ModelPromptTarget(_Model):
@@ -90,8 +96,12 @@ class GateConfig(_Model):
     alpha: float = 0.05
     latency_pct: float = 0.20
     latency_ms: float = 200.0
+    # auto: stats, unless EVALBOT_JEV=1. jev: call the model. stats: never call it.
+    # OPENROUTER_API_KEY alone does not select jev (that key is also used for judges).
     decider: Literal["auto", "stats", "jev"] = "auto"
     jev_model: str = "typesafe/jev-router"
+    # Confidence jev must report to overturn a significant, non-borderline stats fail.
+    jev_override_confidence: float = 0.9
 
 
 class JudgeConfig(_Model):
@@ -304,8 +314,12 @@ class GateResult(_Model):
     suite_name: str
     notes: list[str] = Field(default_factory=list)
     cost_usd: float = 0.0
+    # Missing or incomparable data. Exit 3 even when the verdict is warn or fail.
+    infra: bool = False
 
     def exit_code(self, fail_on: Literal["warn", "fail"] = "fail") -> int:
+        if self.infra:
+            return 3
         if self.verdict == "fail":
             return 1
         if self.verdict == "warn" and fail_on == "warn":

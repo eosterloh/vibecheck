@@ -17,6 +17,9 @@ def make_run(
     suite_name: str = "suite",
     run_id: str = "run",
     errors: set[int] | None = None,
+    judge_model: str = "offline",
+    judge: str = "deterministic",
+    judge_errors: dict[int, dict[str, str]] | None = None,
 ) -> RunResult:
     """CaseResult helper. ``scores`` is metric -> per-case values (case ids c0, c1, …)."""
     bad = errors or set()
@@ -30,13 +33,14 @@ def make_run(
             if i >= len(values):
                 continue
             samp = samples[metric][i] if samples and metric in samples else [values[i], values[i]]
-            scored[metric] = Score(value=values[i], samples=samp)
+            scored[metric] = Score(value=values[i], samples=samp, judge=judge)
         lat = 40.0 if latency is None else latency[i]
         cases.append(
             CaseResult(
                 case_id=f"c{i}",
                 response=Response(answer="a", latency_ms=lat, error="err" if i in bad else None),
                 scores=scored,
+                judge_errors=(judge_errors or {}).get(i, {}),
             )
         )
     return RunResult(
@@ -44,6 +48,7 @@ def make_run(
         suite_name=suite_name,
         suite_hash=suite_hash,
         target="http://example",
+        judge_model=judge_model,
         cases=cases,
     )
 
@@ -99,7 +104,11 @@ def test_warn_when_ci_is_below_zero_but_effect_is_small() -> None:
     assert mv.cited_cases and all(c.delta < 0 for c in mv.cited_cases)
 
 
-def test_warn_when_ci_crosses_zero_and_effect_exceeds_min() -> None:
+def test_ci_crossing_zero_is_not_a_warn() -> None:
+    # A point estimate below min_effect whose CI includes zero used to warn. On binary
+    # no-op suites that rule fired about a quarter of the time, so it is a pass.
+    # The interval still counts as borderline when it reaches the fail threshold, and
+    # `check` can rerun before deciding.
     deltas = [-0.30] * 8 + [0.08] * 16
     base = [0.8] * 24
     pr = [0.8 + d for d in deltas]
@@ -110,14 +119,13 @@ def test_warn_when_ci_crosses_zero_and_effect_exceeds_min() -> None:
         metrics=["faithfulness"],
     )
     mv = result.metrics[0]
-    assert mv.verdict == "warn" and mv.borderline
+    assert mv.verdict == "pass" and mv.borderline
     assert mv.ci_low < 0 < mv.ci_high
     assert mv.delta < -0.03
     assert mv.ci_low < -mv.threshold < mv.ci_high
-    assert "crosses zero; drop exceeds min effect" in mv.reasoning
+    assert "within threshold" in mv.reasoning
     assert result.borderline is True
-    assert all(c.delta < 0 for c in mv.cited_cases)
-    assert mv.cited_cases == sorted(mv.cited_cases, key=lambda c: c.delta)
+    assert result.verdict == "pass"
 
 
 def test_pass_within_noise_and_improved() -> None:
@@ -347,19 +355,34 @@ def test_latency_spike_warns_unless_gated_and_jitter_passes() -> None:
     assert "improved" in faster.reasoning
 
 
-def test_insufficient_cases_pass_even_with_a_large_drop() -> None:
+def test_insufficient_cases_do_not_pass_a_large_drop() -> None:
     result = StatsGate().decide(
         _baseline({"faithfulness": [0.9] * 4}, latency=[40.0] * 4),
         [make_run({"faithfulness": [0.1] * 4}, latency=[900.0] * 4)],
         _cfg(),
     )
     by = {m.metric: m for m in result.metrics}
-    assert by["faithfulness"].verdict == "pass"
-    assert by["faithfulness"].reasoning == "insufficient paired cases (n=4)"
-    assert by["latency"].verdict == "pass"
-    assert by["latency"].reasoning == "insufficient paired cases (n=4)"
-    assert result.verdict == "pass"
+    assert by["faithfulness"].verdict == "warn"
+    assert "insufficient paired cases (n=4)" in by["faithfulness"].reasoning
+    assert "not a pass" in by["faithfulness"].reasoning
+    assert by["latency"].verdict == "warn"
+    assert "insufficient paired cases (n=4)" in by["latency"].reasoning
+    assert result.verdict == "warn"
+    assert result.infra is False
     assert result.borderline is False
+
+    stable = (
+        StatsGate()
+        .decide(
+            _baseline({"faithfulness": [0.9] * 4}),
+            [make_run({"faithfulness": [0.9] * 4})],
+            _cfg(),
+            metrics=["faithfulness"],
+        )
+        .metrics[0]
+    )
+    assert stable.verdict == "pass"
+    assert stable.reasoning == "insufficient paired cases (n=4)"
 
 
 def test_suite_hash_note_and_metric_order() -> None:
@@ -367,7 +390,12 @@ def test_suite_hash_note_and_metric_order() -> None:
     pr = make_run({"refusal": [0.5] * 6, "faithfulness": [0.5] * 6}, suite_hash="h2")
     result = StatsGate().decide(base, [pr], _cfg(), metrics=["refusal", "faithfulness"])
     assert [m.metric for m in result.metrics] == ["refusal", "faithfulness"]
-    assert result.notes == ["suite changed since baseline (hash h1→h2): re-run `evalbot baseline`"]
+    assert result.notes == [
+        "suite changed since baseline (hash h1→h2): re-run `evalbot baseline`. This is an infra error, not a pass."
+    ]
+    assert result.infra is True
+    assert result.verdict == "warn"
+    assert result.exit_code() == 3
     assert result.suite_name == "suite"
 
     same = StatsGate().decide(base, [make_run({"faithfulness": [0.5] * 6})], _cfg(), metrics=["faithfulness"])
@@ -399,6 +427,68 @@ def test_pairs_cases_present_in_every_run() -> None:
     assert latency.n_cases == 5
     assert latency.verdict == "fail"
     assert latency.delta == pytest.approx(500.0)
+
+
+def test_missing_metric_is_not_a_pass() -> None:
+    base = _baseline({"faithfulness": [0.9] * 8, "correctness": [0.8] * 8})
+    pr = make_run({"correctness": [0.8] * 8})
+    result = StatsGate().decide(base, [pr], _cfg(), metrics=["faithfulness", "correctness"])
+    by = {m.metric: m for m in result.metrics}
+    assert by["faithfulness"].n_cases == 0
+    assert by["faithfulness"].verdict == "warn"
+    assert "absent" in by["faithfulness"].reasoning
+    assert by["correctness"].verdict == "pass"
+    assert result.infra is True
+    assert result.verdict == "warn"
+    assert result.exit_code() == 3
+    assert any("faithfulness" in note and "infra" in note.lower() for note in result.notes)
+
+
+def _with_judge_errors(run: RunResult, indexes: list[int], metric: str = "faithfulness") -> RunResult:
+    extra = [
+        CaseResult(
+            case_id=f"c{i}",
+            response=Response(answer="a", latency_ms=40.0),
+            judge_errors={metric: "judge timeout"},
+        )
+        for i in indexes
+    ]
+    return run.model_copy(update={"cases": [*run.cases, *extra]})
+
+
+def test_judge_errors_that_drop_cases_do_not_pass() -> None:
+    base = _baseline({"faithfulness": [0.9] * 10})
+    pr = _with_judge_errors(make_run({"faithfulness": [0.9] * 8}), [8, 9])
+    result = StatsGate().decide(base, [pr], _cfg(), metrics=["faithfulness"])
+    mv = result.metrics[0]
+    assert mv.n_cases == 8
+    assert mv.verdict == "warn"
+    assert "judge errors" in mv.reasoning
+    assert result.infra is True
+    assert result.exit_code() == 3
+
+    light = StatsGate().decide(
+        base,
+        [_with_judge_errors(make_run({"faithfulness": [0.9] * 9}), [9])],
+        _cfg(),
+        metrics=["faithfulness"],
+    )
+    assert light.metrics[0].verdict == "warn"
+    assert light.infra is False
+    assert "not a pass" in light.metrics[0].reasoning
+
+
+def test_offline_pr_against_llm_baseline_is_infra() -> None:
+    base = _baseline(
+        {"faithfulness": [0.9] * 8}, judge="openai/gpt-4.1-mini", judge_model="openai/gpt-4.1-mini"
+    )
+    pr = make_run({"faithfulness": [0.9] * 8}, judge="offline", judge_model="offline")
+    result = StatsGate().decide(base, [pr], _cfg(), metrics=["faithfulness"])
+    assert result.infra is True
+    assert result.verdict == "warn"
+    assert result.exit_code() == 3
+    assert any("scorer mismatch" in note for note in result.notes)
+    assert any("offline" in note for note in result.notes)
 
 
 def test_empty_runs_raise() -> None:

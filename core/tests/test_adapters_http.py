@@ -7,10 +7,11 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from jinja2.exceptions import SecurityError
 
 from evalcore.adapters import HttpAdapter, make_adapter
 from evalcore.models import Case, Context, HttpTarget, Response
-from evalcore.suite_io import MissingEnvError
+from evalcore.suite_io import EnvNotAllowedError, HostNotAllowedError, MissingEnvError
 
 URL = "http://sut.test/ask"
 
@@ -386,6 +387,52 @@ async def test_concurrency_limit() -> None:
             await adapter.aclose()
     assert all(item.error is None and item.answer == "ok" for item in results)
     assert state["max"] == 2
+
+
+async def test_body_template_cannot_reach_python_globals() -> None:
+    target = _target(body_template="{{ cycler.__init__.__globals__.os.popen('echo pwned').read() }}")
+    with pytest.raises(SecurityError):
+        async with HttpAdapter(target, base_delay=0) as adapter:
+            await adapter.call(_case())
+
+
+async def test_undeclared_env_and_foreign_host_are_refused() -> None:
+    blocked = _target(headers={"Authorization": "Bearer ${TOKEN}"}, allowed_env=["OTHER"])
+    with pytest.raises(EnvNotAllowedError, match="TOKEN"):
+        async with HttpAdapter(blocked, env={"TOKEN": "sekret"}, base_delay=0) as adapter:
+            await adapter.call(_case())
+
+    foreign = _target(url="http://evil.test/ask", allowed_hosts=["sut.test"])
+    with pytest.raises(HostNotAllowedError, match=r"evil\.test"):
+        async with HttpAdapter(foreign, base_delay=0) as adapter:
+            await adapter.call(_case())
+
+
+async def test_credential_env_is_not_sent_unless_the_process_allowlist_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-should-not-leak")
+    target = _target(headers={"Authorization": "Bearer ${OPENAI_API_KEY}"}, allowed_env=["OPENAI_API_KEY"])
+    with pytest.raises(EnvNotAllowedError, match="OPENAI_API_KEY"):
+        async with HttpAdapter(target, base_delay=0) as adapter:
+            await adapter.call(_case())
+
+    monkeypatch.setenv("EVALBOT_ALLOWED_ENV", "OPENAI_API_KEY")
+    monkeypatch.setenv("EVALBOT_ALLOWED_HOSTS", "sut.test")
+    async with respx.mock:
+        route = respx.post(URL).mock(return_value=httpx.Response(200, json={"answer": "ok"}))
+        async with HttpAdapter(target, base_delay=0) as adapter:
+            resp = await adapter.call(_case())
+    assert resp.answer == "ok"
+    assert route.calls[0].request.headers["authorization"] == "Bearer sk-should-not-leak"
+
+
+async def test_process_host_ceiling_beats_the_suite(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EVALBOT_ALLOWED_HOSTS", "api.example.com")
+    target = _target(url="http://evil.test/ask", allowed_hosts=["evil.test"])
+    with pytest.raises(HostNotAllowedError, match=r"evil\.test"):
+        async with HttpAdapter(target, base_delay=0) as adapter:
+            await adapter.call(_case())
 
 
 async def test_make_adapter_http() -> None:

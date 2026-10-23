@@ -79,7 +79,12 @@ It writes `demo_out/ACCEPTANCE.md` and one scorecard JSON per variant under `dem
 ## Suite format
 
 `.evals/suite.yaml` is meant to be reviewed in a PR diff. Headers can use `${ENV}` placeholders. These are
-resolved in memory at call time and never written back to disk.
+resolved in memory at call time and never written back to disk. `evalbot init -H` refuses to write a
+literal token into the file; `evalbot validate` fails if one is already there. Body templates and grader
+templates render in a sandboxed Jinja environment. `target.allowed_env` lists the names a suite may read,
+and `target.allowed_hosts` lists the hosts it may call. Credential names (`OPENAI_API_KEY` and the other
+judge keys) are not sent unless `EVALBOT_ALLOWED_ENV` lists them, so a pull-request suite cannot opt
+itself in. Stored run JSON redacts those values and fields such as `api_key` or `authorization`.
 
 ```yaml
 version: 1
@@ -115,13 +120,21 @@ The gate follows the plan's "stats in, jev decides" rule.
    bootstraps the mean delta (2,000 resamples). It applies a Bonferroni correction across the gated
    metrics. The threshold is `max(min_effect, 2·sqrt(run_sd² + judge_sd²))`.
    - **fail**: the delta is past the threshold and the whole CI is below zero.
-   - **warn**: the CI is below zero but the drop is smaller than the threshold, or the CI crosses zero
-     while the drop is larger than the minimum effect.
+   - **warn**: the whole CI is below zero but the drop is smaller than the threshold. A CI that still
+     crosses zero is a pass (that case is noise; on binary scores it used to warn about a quarter of
+     unchanged PRs). If the CI also reaches the fail threshold the result is borderline, and `check`
+     reruns once.
    - Latency warns only when p95 grows by more than 20% and by more than 200 ms.
-2. **jev.** When `OPENROUTER_API_KEY` is set, the stats, per-case deltas and flaky-case history go to
-   `typesafe/jev-router` on OpenRouter for the final verdict. jev can't fail a warn-only metric. When
-   it overrides the stats verdict, the scorecard says so. Without the key, the stats rule decides and
-   the scorecard notes that.
+   - A gated metric with no paired cases, a suite-hash mismatch, a judge that dropped a large share of
+     cases, or a baseline scored by an LLM judge compared with a PR scored by the offline heuristic is
+     an infra error (exit 3), not a pass. A smaller hole in the data is a warn. The scorecard says why.
+2. **jev.** jev is the decider only when `gate.decider` is `jev`, or when it is `auto` and `EVALBOT_JEV=1`.
+   Setting `OPENROUTER_API_KEY` for the judges does not hand jev the verdict. The call goes to
+   `typesafe/jev-router` on OpenRouter. jev can rule on borderline and warn cases. Overturning a
+   significant stats fail takes confidence at or above `gate.jev_override_confidence` (default 0.9).
+   The overall verdict is never better than the worst per-metric verdict, and jev cannot clear an
+   infra error. The scorecard says when jev overrides the stats rule. The jev cache key includes the
+   system-prompt version.
 
 The markdown scorecard (`--format md`) is the PR comment. It shows baseline, PR, delta, CI, noise floor
 and verdict per metric, then the cases that moved most, each with the judge's reasoning.
@@ -165,7 +178,10 @@ Nothing is required to run the tests, the demo or the acceptance check. Optional
 | Variable | Used for |
 |---|---|
 | `OPENAI_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `OPENROUTER_API_KEY` | LLM judges and LLM test generation (`init --backend llm`) |
-| `OPENROUTER_API_KEY` | jev as the final gate decider |
+| `OPENROUTER_API_KEY` | jev, only when `gate.decider` is `jev` or `EVALBOT_JEV=1` |
+| `EVALBOT_JEV` | Set to `1` to let jev decide while `gate.decider` is `auto` |
+| `EVALBOT_ALLOWED_ENV` | Credential env names a suite is allowed to interpolate into requests |
+| `EVALBOT_ALLOWED_HOSTS` | Host ceiling for HTTP targets. A suite cannot widen it |
 | `EVALCORE_JUDGE_MODEL` | Pin a specific LiteLLM model for judging |
 | `OPENAI_API_KEY` | `import-openai --eval-id/--all` against the live Evals API (used in-process, never stored) |
 | anything in `${...}` in `target.headers` | Your endpoint's own auth |
