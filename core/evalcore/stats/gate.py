@@ -234,6 +234,7 @@ def _score_reasoning(
     floor: float,
     min_effect: float,
     kind: str,
+    lower: bool = False,
 ) -> str:
     level = f"{(1.0 - alpha) * 100:.0f}"
     head = f"Δ {_signed(delta)} ({level}% CI {_signed(lo)}…{_signed(hi)}, Bonferroni α={alpha_eff:.3f})"
@@ -241,7 +242,8 @@ def _score_reasoning(
     if kind == "fail":
         return f"{head} beyond threshold {thr:.3f} {floor_txt}"
     if kind == "warn_neg":
-        return f"{head} below zero within threshold {thr:.3f} {floor_txt}"
+        side = "above zero" if lower else "below zero"
+        return f"{head} {side} within threshold {thr:.3f} {floor_txt}"
     if kind == "warn_cross":
         return f"{head} crosses zero; drop exceeds min effect {min_effect:.3f} but is not significant {floor_txt}"
     if kind == "improved":
@@ -257,9 +259,11 @@ def _cited(
     verdict: str,
     improved: bool,
     latency: bool,
+    lower: bool = False,
 ) -> list[CaseDelta]:
     rows = [(float(pr[i] - base[i]), cid, float(base[i]), float(pr[i])) for i, cid in enumerate(case_ids)]
-    if latency:
+    # Latency and lower-better scores get worse when the raw number rises.
+    if latency or lower:
         if verdict in ("fail", "warn"):
             rows = [row for row in rows if row[0] > 0]
             rows.sort(key=lambda row: -row[0])
@@ -314,25 +318,29 @@ def _score_verdict(
     gated: bool,
     seed: int,
 ) -> MetricVerdict:
+    lower = cfg.directions.get(metric) == "lower"
     ids = _paired_ids(base, pr, metric)
     n = len(ids)
     b = _per_case_means(base, metric, ids)
     p = _per_case_means(pr, metric, ids)
-    deltas = p - b
-    delta = float(deltas.mean()) if n else 0.0
+    raw = p - b
+    # Orient the series so a negative delta is a regression, then publish the raw numbers.
+    oriented = -raw if lower else raw
+    delta_o = float(oriented.mean()) if n else 0.0
+    delta = float(raw.mean()) if n else 0.0
     base_mean = float(b.mean()) if n else 0.0
     pr_mean = float(p.mean()) if n else 0.0
-    lo, hi = _ci(deltas, n_boot=cfg.bootstrap, alpha=alpha_eff, seed=seed)
+    lo_o, hi_o = _ci(oriented, n_boot=cfg.bootstrap, alpha=alpha_eff, seed=seed)
+    lo, hi = (-hi_o, -lo_o) if lower else (lo_o, hi_o)
     noise = noise_stats(base, metric, ids)
     thr = max(cfg.min_effect, noise.floor)
-    fail = delta < -thr and hi < 0.0
+    fail = delta_o < -thr and hi_o < 0.0
     # A CI that includes zero is sampling noise. Treating "crosses zero and delta < -min_effect"
     # as a warn false-warned about a quarter of binary no-op suites (40 cases, 3 baseline runs).
-    warn = hi < 0.0 and not fail
-    improved = delta > thr and lo > 0.0
-    borderline = bool(gated and n >= _MIN_CASES and lo < -thr < hi)
+    warn = hi_o < 0.0 and not fail
+    improved = delta_o > thr and lo_o > 0.0
+    borderline = bool(gated and n >= _MIN_CASES and lo_o < -thr < hi_o)
     if n == 0:
-        kind = "pass"
         verdict = "warn"
         reasoning = f"{metric} is absent from the paired runs (n=0); not a pass"
         borderline = False
@@ -359,6 +367,7 @@ def _score_verdict(
             floor=noise.floor,
             min_effect=cfg.min_effect,
             kind=kind,
+            lower=lower,
         )
         if n < _MIN_CASES:
             borderline = False
@@ -386,7 +395,7 @@ def _score_verdict(
         n_cases=n,
         reasoning=reasoning,
         borderline=borderline,
-        cited_cases=_cited(ids, b, p, verdict=verdict, improved=improved, latency=False),
+        cited_cases=_cited(ids, b, p, verdict=verdict, improved=improved, latency=False, lower=lower),
     )
 
 

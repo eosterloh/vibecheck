@@ -102,6 +102,9 @@ class GateConfig(_Model):
     jev_model: str = "typesafe/jev-router"
     # Confidence jev must report to overturn a significant, non-borderline stats fail.
     jev_override_confidence: float = 0.9
+    # higher: a drop is a regression. lower: an increase is a regression.
+    # The latency metric ignores this and keeps the p95 rule.
+    directions: dict[str, Literal["higher", "lower"]] = Field(default_factory=dict)
 
 
 class JudgeConfig(_Model):

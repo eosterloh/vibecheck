@@ -1,0 +1,38 @@
+name: Upload external eval results
+description: >
+  POST an external-results/v1 file to the eval host and fail the job when the gate fails.
+  The per-repo token is sent as Authorization: Bearer. It is not a GitHub token.
+
+inputs:
+  host_url:
+    description: Base URL of the eval host, with no trailing path
+    required: true
+  token:
+    description: Per-repo ingest token from `evalhost ingest-token`
+    required: true
+  results:
+    description: Path to the external-results/v1 JSON file
+    required: true
+  fail_on:
+    description: fail (default) or warn
+    required: false
+    default: fail
+
+runs:
+  using: composite
+  steps:
+    - name: Upload results
+      shell: bash
+      env:
+        HOST_URL: ${{ inputs.host_url }}
+        INGEST_TOKEN: ${{ inputs.token }}
+        RESULTS: ${{ inputs.results }}
+        FAIL_ON: ${{ inputs.fail_on }}
+        REPO: ${{ github.repository }}
+        SHA: ${{ github.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REF: ${{ github.ref }}
+        BASE_REF: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
+        RUN_ID: ${{ github.run_id }}
+      run: python "${{ github.action_path }}/prepare.py"

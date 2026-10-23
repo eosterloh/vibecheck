@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "external-results/v1",
+  "title": "external-results/v1",
+  "description": "One eval run from a repository's own suite. The host pairs cases with baseline runs from the base branch, applies the stats gate, and fails closed on hard_fail. Case metric names must match metrics[].name. latency and latency_ms are milliseconds and use the latency rule; direction must be lower. See docs/ingest.md and host/examples/familiar-results.v1.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "repo", "sha", "run_id", "metrics"],
+  "properties": {
+    "schema": { "const": "external-results/v1" },
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "description": "GitHub repository, owner/name."
+    },
+    "pr": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Pull request number. Omit on a baseline run (a push to the base branch)."
+    },
+    "sha": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{7,64}$",
+      "description": "Commit the run measured. For a pull request this is the head SHA."
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Stable id for this run. Re-posting the same id replaces that baseline row."
+    },
+    "base_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "default": "main",
+      "description": "Branch the pull request merges into. Baseline runs for that branch are the comparison window."
+    },
+    "ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "Full git ref for a baseline push, for example refs/heads/main."
+    },
+    "suite": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "default": "external",
+      "description": "Suite name. Baseline windows are per repo, suite, and branch."
+    },
+    "suite_version": {
+      "type": "string",
+      "maxLength": 64,
+      "default": "",
+      "description": "Optional contract version. Changing it starts a new baseline."
+    },
+    "role": {
+      "enum": ["pr", "baseline"],
+      "description": "pr compares to the baseline window. baseline appends this run to that window. Defaults from whether pr is set."
+    },
+    "min_effect": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1,
+      "default": 0.03,
+      "description": "Smallest mean change that can fail a higher/lower score metric. Latency uses its own p95 rule and ignores this."
+    },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/metric" }
+    },
+    "cases": {
+      "type": "array",
+      "maxItems": 2000,
+      "description": "Per-case numbers for paired stats. Omit only when you have a single aggregate; paired tests then have n=1 and cannot fail on noise (hard_fail still applies).",
+      "items": { "$ref": "#/$defs/case" }
+    }
+  },
+  "$defs": {
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value", "direction"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "value": {
+          "type": "number",
+          "description": "Run-level number. This is what hard_fail checks, along with every per-case value."
+        },
+        "direction": {
+          "enum": ["higher", "lower"],
+          "description": "higher: a drop is a regression. lower: an increase is a regression."
+        },
+        "gated": {
+          "type": "boolean",
+          "default": true,
+          "description": "false keeps a stats fail at warn. A hard_fail still fails the check."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "hard_fail": { "$ref": "#/$defs/hardFail" }
+      }
+    },
+    "hardFail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "threshold"],
+      "description": "If the run-level value or any per-case value matches, the metric fails. jev cannot clear it.",
+      "properties": {
+        "op": { "enum": [">", ">=", "<", "<=", "==", "!="] },
+        "threshold": { "type": "number" }
+      }
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "metrics"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "metrics": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": "number" }
+        }
+      }
+    }
+  }
+}
