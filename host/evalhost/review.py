@@ -1,10 +1,12 @@
-"""Apply a human's keep / drop / edit decisions to a suite. The bot commits the result; it does not invent cases here."""
+"""Apply a human's keep / drop / edit decisions to a suite. The bot commits the result on a review branch."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from evalcore.models import Suite
+
+from .github import GitHub
 
 
 def apply_review(suite: Suite, operations: list[dict[str, Any]]) -> Suite:
@@ -28,3 +30,32 @@ def apply_review(suite: Suite, operations: list[dict[str, Any]]) -> Suite:
     if not cases:
         raise ValueError("refusing to drop every case")
     return suite.model_copy(update={"cases": cases})
+
+
+def commit_review(gh: GitHub, *, repo: str, ref: str, operations: list[dict[str, Any]]) -> int:
+    """Write the reviewed suite on `evalbot/suite-review` and open a pull request. Does not push to the base branch."""
+    import tempfile
+    from pathlib import Path
+
+    from evalcore.suite_io import load_suite, save_suite
+
+    text = gh.read_file(repo, ref, ".evals/suite.yaml")
+    if text is None:
+        raise ValueError("no suite on the base branch")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "suite.yaml"
+        path.write_text(text)
+        updated = apply_review(load_suite(path), operations)
+        save_suite(updated, path)
+        body = path.read_text()
+    branch = "evalbot/suite-review"
+    gh.branch_from(repo, branch, ref)
+    gh.write_file(repo, branch, ".evals/suite.yaml", body, "Apply suite review")
+    pull = gh.open_pull(
+        repo,
+        title="Review eval suite",
+        head=branch,
+        base=ref,
+        body="Kept, dropped, or edited cases from the suite review. The gate still loads the base suite until this merges.\n",
+    )
+    return pull.number

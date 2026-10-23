@@ -61,6 +61,7 @@ async def run_setup(
     if existing:
         return SetupResult("pr_opened", existing[0].number, "setup PR already open", "")
 
+    state.add_event(repo, f"reading {ref}")
     files = {
         path: text for path in gh.list_files(repo, ref) if (text := gh.read_file(repo, ref, path)) is not None
     }
@@ -91,6 +92,7 @@ async def run_setup(
         return _blocked(gh, state, repo, pr_number, "No documentation files were found.", ASK_DOCS)
 
     endpoint = candidates[0]
+    state.add_event(repo, f"found {endpoint.reason}")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _materialize({path: files[path] for path in docs}, root)
@@ -171,6 +173,7 @@ async def run_setup(
         base=ref,
         body=body,
     )
+    state.add_event(repo, f"opened setup pull request #{pull.number} with {len(cases)} cases")
     state.resolve_blocked(repo)
     return SetupResult("pr_opened", pull.number, "setup PR opened", "")
 
@@ -184,5 +187,6 @@ def _blocked(gh: GitHub, state: State, repo: str, pr: int | None, reason: str, a
         already = [item for item in state.inbox() if item.repo == repo and not item.resolved]
         if not already:
             gh.open_issue(repo, title="Eval setup is blocked on you", body=body)
+    state.add_event(repo, f"blocked: {reason}")
     state.add_blocked(repo, pr, reason, ask)
     return SetupResult("blocked", pr, reason, ask)

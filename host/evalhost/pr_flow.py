@@ -6,13 +6,20 @@ A dead endpoint is an infra error, not a quiet pass and not a fake quality regre
 
 from __future__ import annotations
 
+import json
+
+from evalcore.cost import sample_note, stratified_subset, unsampled_verdict
+from evalcore.generate.docs import Doc
 from evalcore.models import Baseline, GateResult, RunResult, Suite, Verdict
 from evalcore.report import headline, render_markdown
-from evalcore.runner import RunOptions, run_suite
+from evalcore.runner import RunOptions
 from evalcore.stats.jev import JevGate
+from evalcore.suite_io import suite_hash
 
+from .budget import run_within_budget, sample_size
 from .github import GitHub
 from .messages import ASK_URL, blocked_body, scorecard_body
+from .proposals import new_doc_paths, proposal_comment, propose_cases
 from .setup_agent import BASELINE_PATH, SUITE_PATH
 from .ssrf import SsrfError, check_outbound
 from .state import State
@@ -45,8 +52,6 @@ def _load_suite_text(text: str) -> Suite:
 
 
 def _load_baseline(text: str) -> Baseline:
-    import json
-
     return Baseline.model_validate(json.loads(text))
 
 
@@ -86,6 +91,7 @@ async def run_check(
     target_url: str | None,
     allow_private: bool,
     uploaded_run: RunResult | None = None,
+    budget_remaining: float | None = None,
 ) -> GateResult | None:
     base_suite = gh.read_file(repo, base_ref, SUITE_PATH)
     base_baseline = gh.read_file(repo, base_ref, BASELINE_PATH)
@@ -113,13 +119,23 @@ async def run_check(
             gate = _empty_infra(suite.name, note)
             _publish(gh, state, repo, pr, head_sha, gate, [])
             return gate
-        run = await run_suite(
+        sampled = False
+        if budget_remaining is not None:
+            keep = sample_size(len(suite.cases), budget_remaining)
+            if keep is not None and keep < len(suite.cases):
+                suite = suite.model_copy(update={"cases": stratified_subset(suite.cases, keep, seed=0)})
+                sampled = True
+        run, stopped = await run_within_budget(
             suite,
             RunOptions(judge_model=suite.judge.model, target_url=target_url, label="pr"),
+            budget_remaining if budget_remaining is not None else 1e9,
         )
+        run = run.model_copy(update={"suite_hash": suite_hash(_load_suite_text(base_suite))})
         runs = [run]
     else:
         runs = [uploaded_run]
+        sampled = False
+        stopped = False
 
     if runs and all(case.response.error for run in runs for case in run.cases) and runs[0].cases:
         note = "Every case failed to reach the endpoint. This is an infra error, not a pass."
@@ -134,7 +150,14 @@ async def run_check(
             "suite.yaml on the pull request differs from the base branch. "
             "The gate scored the base suite. This is an infra error, not a pass.",
         )
+    if sampled or stopped:
+        note = sample_note(len(runs[0].cases), len(_load_suite_text(base_suite).cases))
+        if stopped:
+            note = "Stopped early because the budget cap was reached. " + note
+        verdict = unsampled_verdict(gate.verdict)
+        gate = gate.model_copy(update={"verdict": verdict, "notes": [*gate.notes, note], "reasoning": note})
     _publish(gh, state, repo, pr, head_sha, gate, runs)
+    _propose_docs(gh, repo, pr, base_ref)
     return gate
 
 
@@ -154,9 +177,7 @@ def accept_run(gh: GitHub, *, repo: str, base_ref: str, run: RunResult, keep: in
     metrics = sorted({m for item in window for case in item.cases for m in case.scores})
     noise = {m: noise_stats(window, m) for m in metrics if m != "latency"}
     updated = baseline.model_copy(update={"runs": window, "noise": noise})
-    import json
-
-    payload = json.dumps(updated.model_dump(mode="json"))
+    payload = updated.model_dump_json()
     gh.write_file(repo, base_ref, BASELINE_PATH, payload, "Accept eval run into the rolling baseline")
     return f"baseline now uses {len(window)} runs"
 
@@ -189,7 +210,57 @@ def _publish(
         title=headline(gate),
         summary=markdown[:60000],
     )
-    state.add_run(repo, pr, sha, gate.verdict, gate.infra, headline(gate), markdown)
+    detail = _case_detail(runs)
+    state.add_run(repo, pr, sha, gate.verdict, gate.infra, headline(gate), markdown, detail)
+    if runs:
+        state.save_latest_run(repo, pr, runs[-1].model_dump_json())
+
+
+def _case_detail(runs: list[RunResult]) -> str:
+    rows: list[dict[str, object]] = []
+    for run in runs:
+        for case in run.cases[:40]:
+            reasoning = next((score.reasoning for score in case.scores.values() if score.reasoning), "")
+            rows.append(
+                {
+                    "id": case.case_id,
+                    "answer": case.response.answer[:500],
+                    "contexts": [item.text[:240] for item in (case.response.contexts or [])][:4],
+                    "reasoning": reasoning[:400],
+                    "delta": "",
+                }
+            )
+    return json.dumps(rows)
+
+
+def _docs(gh: GitHub, repo: str, ref: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for path in gh.list_files(repo, ref):
+        if not path.endswith((".md", ".mdx", ".txt")):
+            continue
+        text = gh.read_file(repo, ref, path)
+        if text is not None:
+            out[path] = text
+    return out
+
+
+def _propose_docs(gh: GitHub, repo: str, pr: int, base_ref: str) -> None:
+    pull = gh.pull(repo, pr)
+    changed = new_doc_paths(_docs(gh, repo, base_ref), _docs(gh, repo, pull.head))
+    if not changed:
+        return
+    docs = [
+        Doc(
+            id=path,
+            path=path,
+            title=path,
+            text=_docs(gh, repo, pull.head)[path][:4000],
+            line_start=1,
+            line_end=1,
+        )
+        for path in changed
+    ]
+    gh.upsert_comment(repo, pr, proposal_comment(propose_cases(docs, 3)), marker="evalbot-proposals")
 
 
 def load_uploaded_run(payload: dict[str, object]) -> RunResult:

@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 import { blockedItems, dashboardRuns, secretBlobs } from "../db/schema";
 import { decryptSecret, encryptSecret } from "./crypto";
 import { migrationPayload } from "./migrate";
-import { authorizeUrl } from "./oauth";
+import { authorizeUrl, exchangeCode } from "./oauth";
+import { prices } from "./pricing";
 import { applyReview } from "./review";
 import { SsrfError, checkOutbound } from "./ssrf";
 import { FileStore } from "./store";
@@ -20,6 +21,16 @@ describe("schema", () => {
     expect(dashboardRuns).toBeTruthy();
     expect(blockedItems).toBeTruthy();
     expect(secretBlobs).toBeTruthy();
+  });
+});
+
+describe("pricing", () => {
+  it("matches the plans the host enforces", () => {
+    expect(prices.map((item) => [item.priceUsd, item.prRuns])).toEqual([
+      [0, 50],
+      [49, 500],
+      [199, 5000],
+    ]);
   });
 });
 
@@ -46,6 +57,23 @@ describe("oauth", () => {
     process.env.GITHUB_CLIENT_ID = "abc";
     expect(authorizeUrl("http://localhost:3000")).toContain("client_id=abc");
     delete process.env.GITHUB_CLIENT_ID;
+  });
+
+  it("exchanges a code and does not echo it", async () => {
+    process.env.GITHUB_CLIENT_ID = "id";
+    process.env.GITHUB_CLIENT_SECRET = "secret";
+    const seen: string[] = [];
+    const fake = async (url: string) => {
+      seen.push(url);
+      if (url.includes("access_token")) {
+        return new Response(JSON.stringify({ access_token: "gho_test" }));
+      }
+      return new Response(JSON.stringify({ login: "erick" }));
+    };
+    await expect(exchangeCode("one-time-code", fake)).resolves.toEqual({ login: "erick" });
+    expect(seen.join(" ")).not.toContain("one-time-code");
+    delete process.env.GITHUB_CLIENT_ID;
+    delete process.env.GITHUB_CLIENT_SECRET;
   });
 });
 

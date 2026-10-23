@@ -7,6 +7,7 @@ from typing import Any
 
 from evalcore.models import RunResult
 
+from .billing import allow_pr_run, plan
 from .config import Settings
 from .github import GitHub, Hub
 from .pr_flow import accept_run, load_uploaded_run, run_check
@@ -181,18 +182,39 @@ class Service:
 
     async def _check(self, payload: dict[str, Any], *, uploaded: RunResult | None = None) -> None:
         repo = str(payload["repo"])
+        pr = int(payload["pr"])
+        sha = str(payload.get("head_sha") or "")
+        gh = self._gh(payload)
+        reason = allow_pr_run(self.state.usage(repo))
+        if reason:
+            gh.upsert_comment(repo, pr, f"<!-- evalbot-scorecard -->\n{reason}\n", marker="evalbot-scorecard")
+            if sha:
+                gh.upsert_check(
+                    repo,
+                    sha,
+                    status="completed",
+                    conclusion="failure",
+                    title="Plan limit",
+                    summary=reason,
+                )
+            return
         url = payload.get("target_url") or self.preview_urls.get(repo)
-        await run_check(
-            self._gh(payload),
+        usage = self.state.usage(repo)
+        chosen = plan(usage.plan if usage.plan in {"free", "team", "scale"} else "free")
+        gate = await run_check(
+            gh,
             self.state,
             repo=repo,
-            pr=int(payload["pr"]),
+            pr=pr,
             base_ref=str(payload.get("base_ref") or "main"),
-            head_sha=str(payload.get("head_sha") or ""),
+            head_sha=sha,
             target_url=str(url) if url else None,
             allow_private=self.settings.allow_private,
             uploaded_run=uploaded,
+            budget_remaining=chosen.budget_usd - usage.spend_usd,
         )
+        if gate is not None:
+            self.state.record_usage(repo, gate.cost_usd)
 
     async def _comment(self, payload: dict[str, Any]) -> None:
         repo = str(payload["repo"])
@@ -227,12 +249,10 @@ class Service:
             )
         elif command == "accept":
             pull = gh.pull(repo, pr)
-            text = gh.read_file(repo, pull.head, ".evals/runs/latest.json")
+            text = self.state.latest_run_payload(repo, pr)
             if text is None:
                 return
-            import json
-
-            run = RunResult.model_validate(json.loads(text))
+            run = RunResult.model_validate_json(text)
             accept_run(gh, repo=repo, base_ref=pull.base, run=run)
 
     async def _action(self, payload: dict[str, Any]) -> None:

@@ -4,8 +4,7 @@ vibecheck (provisional name) is eval CI for LLM apps. Point it at an HTTP endpoi
 It writes an eval suite, runs it, and fails a PR only when a quality drop is larger than the measured noise.
 You don't need an SDK or any eval code.
 
-This repo is the week-1 slice from the plan: the core engine and the OpenAI Evals importer, run from a CLI.
-There's no GitHub App, database or dashboard yet (see [What's not here yet](#whats-not-here-yet)).
+This repo is the engine, the GitHub App host, and the dashboard. Going live (App registration, Neon, Stripe, and why Actions has not run) is [SETUP.md](SETUP.md).
 Code uses neutral identifiers: the package is `evalcore`, the CLI is `evalbot`, and suites live in `.evals/`.
 
 ## What it does
@@ -245,8 +244,8 @@ cd web && npm install && npm test && npm run build
 
 ## What's not here yet
 
-- Stripe billing and budget caps
 - Publishing the importer to PyPI
+- A live Stripe charge. Limits are enforced, and checkout refuses until `STRIPE_SECRET_KEY` is set. See SETUP.md.
 
 Defaults I picked where the plan left things open:
 
