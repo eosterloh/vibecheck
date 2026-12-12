@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+
 import { encryptSecret } from "@/lib/crypto";
 import { getStore } from "@/lib/store";
 
@@ -18,4 +20,5 @@ export async function saveSecret(formData: FormData): Promise<void> {
     throw new Error("Set SECRET_BOX_KEY (base64, 32 bytes) and provide a name and value. See SETUP.md.");
   }
   await getStore().putSecret(name, encryptSecret(value, key));
+  revalidatePath("/app/secrets");
 }

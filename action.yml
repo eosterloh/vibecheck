@@ -1,0 +1,128 @@
+name: vibecheck eval gate
+description: >
+  Run evalbot check against a pull request target, post a sticky scorecard comment,
+  write the GitHub step summary, and fail the workflow on real regressions.
+
+inputs:
+  suite:
+    description: Path to suite.yaml
+    required: false
+    default: .evals/suite.yaml
+  baseline:
+    description: Path to baseline.json
+    required: false
+    default: .evals/baseline.json
+  target_url:
+    description: Override target.url (for example, a preview URL or local server started in this job)
+    required: false
+    default: ""
+  fail_on:
+    description: "Threshold for non-zero exit: fail (default) or warn"
+    required: false
+    default: fail
+  judge:
+    description: "Judge model override: default | strict | offline | <litellm model>"
+    required: false
+    default: ""
+  rerun:
+    description: Auto-rerun once when the first PR run is borderline (true or false)
+    required: false
+    default: "true"
+  allow_python:
+    description: Run imported python graders in the sandbox (true or false)
+    required: false
+    default: "false"
+  post_comment:
+    description: Post or update a sticky scorecard comment on pull_request events (true or false)
+    required: false
+    default: "true"
+  github_token:
+    description: "GitHub token used to post the sticky PR comment (requires pull-requests: write)"
+    required: false
+    default: ${{ github.token }}
+  evalbot_spec:
+    description: Optional uvx --from spec (defaults to this action's bundled core/ package; e.g. evalbot==0.1.0 once on PyPI)
+    required: false
+    default: ""
+
+outputs:
+  exit_code:
+    description: Exit code from evalbot check (0 pass, 1 fail, 2 warn, 3 infra)
+    value: ${{ steps.gate.outputs.exit_code }}
+  scorecard_path:
+    description: Path to the rendered Markdown scorecard
+    value: ${{ steps.gate.outputs.scorecard_path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up uv and Python 3.12
+      uses: astral-sh/setup-uv@v5
+      with:
+        python-version: "3.12"
+
+    - name: Run evalbot check
+      id: gate
+      shell: bash
+      env:
+        ACTION_CORE: ${{ github.action_path }}/core
+        EVALBOT_SPEC: ${{ inputs.evalbot_spec }}
+        SUITE: ${{ inputs.suite }}
+        BASELINE: ${{ inputs.baseline }}
+        TARGET_URL: ${{ inputs.target_url }}
+        FAIL_ON: ${{ inputs.fail_on }}
+        JUDGE: ${{ inputs.judge }}
+        RERUN: ${{ inputs.rerun }}
+        ALLOW_PYTHON: ${{ inputs.allow_python }}
+      run: |
+        set -uo pipefail
+        SPEC="${EVALBOT_SPEC:-$ACTION_CORE}"
+        SCORECARD="$RUNNER_TEMP/evalbot-scorecard.md"
+        args=(
+          check
+          --suite "$SUITE"
+          --baseline "$BASELINE"
+          --format md
+          --fail-on "$FAIL_ON"
+          --out "$SCORECARD"
+        )
+        if [[ -n "$TARGET_URL" ]]; then
+          args+=(--target-url "$TARGET_URL")
+        fi
+        if [[ -n "$JUDGE" ]]; then
+          args+=(--judge "$JUDGE")
+        fi
+        if [[ "$RERUN" == "false" ]]; then
+          args+=(--no-rerun)
+        fi
+        if [[ "$ALLOW_PYTHON" == "true" ]]; then
+          args+=(--allow-python)
+        fi
+
+        set +e
+        uvx --from "$SPEC" evalbot "${args[@]}"
+        rc=$?
+        set -e
+
+        echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+        echo "scorecard_path=$SCORECARD" >> "$GITHUB_OUTPUT"
+        if [[ -f "$SCORECARD" ]]; then
+          cat "$SCORECARD" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: Post sticky PR comment
+      if: inputs.post_comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        GITHUB_API_URL: ${{ github.api_url }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        SCORECARD_PATH: ${{ steps.gate.outputs.scorecard_path }}
+      run: python3 "${{ github.action_path }}/host/action/post_comment.py"
+
+    - name: Enforce gate exit code
+      shell: bash
+      env:
+        GATE_EXIT_CODE: ${{ steps.gate.outputs.exit_code }}
+      run: exit "${GATE_EXIT_CODE:-3}"

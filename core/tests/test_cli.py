@@ -170,3 +170,9 @@ def test_init_gates_context_recall_only_with_contexts(tmp_path: Path, contexts: 
     suite = load_suite(out)
     assert ("context_recall" in suite.gate.gated) is contexts
     assert ("faithfulness" in suite.metrics) is contexts
+
+
+def test_cli_version_flag() -> None:
+    res = runner.invoke(app, ["--version"])
+    assert res.exit_code == 0, res.output
+    assert "evalbot" in res.output

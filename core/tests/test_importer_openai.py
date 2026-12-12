@@ -533,6 +533,54 @@ async def test_api_key_never_appears_in_report_suite_or_errors() -> None:
     assert repr(OpenAIClient(SECRET)) == "OpenAIClient(base_url=...)"
 
 
+def test_demo_openai_export_sample_cli_end_to_end(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from evalcore.cli import app
+
+    repo_root = Path(__file__).resolve().parents[2]
+    sample = repo_root / "demos" / "openai_export_sample.json"
+    assert sample.exists()
+
+    runner = CliRunner()
+    suite_out = tmp_path / "suite.yaml"
+    res = runner.invoke(
+        app,
+        ["import-openai", "--from-file", str(sample), "--allow-python", "--out", str(suite_out)],
+    )
+    assert res.exit_code == 0, res.output
+    assert suite_out.exists()
+    report_out = tmp_path / "MIGRATION_REPORT.md"
+    assert report_out.exists()
+    report = report_out.read_text()
+    assert "Parcelpath Support Assistant" in report
+    assert "Nothing was silently dropped." in report
+
+    val = runner.invoke(app, ["validate", str(suite_out)])
+    assert val.exit_code == 0, val.output
+
+    run_out = tmp_path / "run.json"
+    ran = runner.invoke(
+        app,
+        [
+            "run",
+            "--suite",
+            str(suite_out),
+            "--judge",
+            "offline",
+            "--allow-python",
+            "--no-cache",
+            "--out",
+            str(run_out),
+        ],
+    )
+    assert ran.exit_code == 0, ran.output
+    data = json.loads(run_out.read_text())
+    assert len(data["cases"]) == 6
+    assert data["cases"][0]["scores"]["assertions"]["value"] == 1.0
+    assert data["cases"][5]["scores"]["assertions"]["value"] < 1.0
+
+
 def _run(name: str, created_at: int, status: str, output: str, item: dict, model: str = "gpt-4o") -> dict:
     return {
         "id": f"run_{name}",

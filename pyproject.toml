@@ -3,7 +3,7 @@ name = "evalcore-workspace"
 version = "0.1.0"
 description = "Workspace root for the evalcore engine, the evalbot CLI and the demo RAG app."
 requires-python = ">=3.12"
-dependencies = ["evalcore", "rag-app", "evalhost"]
+dependencies = ["evalbot", "rag-app", "evalhost"]
 
 [tool.uv]
 package = false
@@ -12,7 +12,7 @@ package = false
 members = ["core", "demos/rag_app", "host"]
 
 [tool.uv.sources]
-evalcore = { workspace = true }
+evalbot = { workspace = true }
 rag-app = { workspace = true }
 evalhost = { workspace = true }
 
