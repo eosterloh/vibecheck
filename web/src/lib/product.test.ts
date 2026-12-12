@@ -4,6 +4,7 @@ import path from "path";
 import { describe, expect, it } from "vitest";
 
 import { blockedItems, dashboardRuns, secretBlobs } from "../db/schema";
+import { copy } from "../content/copy";
 import { GITHUB_APP_INSTALL_URL, GITHUB_APP_SLUG, PRODUCT_NAME, runtimeConfigStatus } from "./config";
 import { decryptSecret, encryptSecret } from "./crypto";
 import { migrationPayload } from "./migrate";
@@ -150,7 +151,10 @@ describe("store", () => {
 describe("config", () => {
   it("builds the GitHub App install URL from one slug constant", () => {
     expect(PRODUCT_NAME).toBe("vibecheck");
+    expect(copy.productName).toBe("vibecheck");
+    expect(copy.installUrl).toBe(GITHUB_APP_INSTALL_URL);
     expect(GITHUB_APP_INSTALL_URL).toBe(`https://github.com/apps/${GITHUB_APP_SLUG}/installations/new`);
+    expect(copy.demoPrs.map((item) => item.status)).toEqual(["pass", "fail", "warn"]);
     const status = runtimeConfigStatus();
     expect(typeof status.database).toBe("boolean");
     expect(typeof status.host).toBe("boolean");
