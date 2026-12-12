@@ -1,51 +1,95 @@
-name: Eval check
-description: Run the suite inside this network and upload the result to the eval host.
+name: vibecheck private-endpoint action mode
+description: >
+  Run the eval suite inside your private network and upload the RunResult to an evalhost instance.
+  The host loads the base-branch suite and baseline, gates the run, and posts the PR comment + check run.
 
 inputs:
   host_url:
-    description: Base URL of the eval host
+    description: Base URL of the evalhost server (no trailing path)
     required: true
   token:
-    description: EVALHOST_ACTION_TOKEN
+    description: EVALHOST_ACTION_TOKEN configured on the host
     required: true
   suite:
     description: Path to suite.yaml
     required: false
     default: .evals/suite.yaml
   target_url:
-    description: Private endpoint to call from this runner
+    description: Private endpoint reachable from this runner
     required: true
   pr:
     description: Pull request number
     required: true
   sha:
-    description: Head SHA
+    description: Pull request head SHA
     required: true
+  base_ref:
+    description: Pull request base branch name
+    required: false
+    default: main
+  judge:
+    description: "Optional judge override: default | strict | offline | <litellm model>"
+    required: false
+    default: ""
+  evalbot_spec:
+    description: Optional uvx --from spec (defaults to this action's bundled core/ package)
+    required: false
+    default: ""
 
 runs:
   using: composite
   steps:
+    - name: Set up uv and Python 3.12
+      uses: astral-sh/setup-uv@v5
+      with:
+        python-version: "3.12"
+
     - name: Run the suite where the endpoint is reachable
       shell: bash
+      env:
+        ACTION_CORE: ${{ github.action_path }}/../../core
+        EVALBOT_SPEC: ${{ inputs.evalbot_spec }}
+        SUITE: ${{ inputs.suite }}
+        TARGET_URL: ${{ inputs.target_url }}
+        JUDGE: ${{ inputs.judge }}
       run: |
-        uv run evalbot run --suite "${{ inputs.suite }}" --target-url "${{ inputs.target_url }}" --out "$RUNNER_TEMP/eval-run.json"
-    - name: Upload the run
+        set -euo pipefail
+        SPEC="${EVALBOT_SPEC:-$ACTION_CORE}"
+        args=(run --suite "$SUITE" --target-url "$TARGET_URL" --out "$RUNNER_TEMP/eval-run.json")
+        if [[ -n "$JUDGE" ]]; then
+          args+=(--judge "$JUDGE")
+        fi
+        uvx --from "$SPEC" evalbot "${args[@]}"
+
+    - name: Upload the run to evalhost
       shell: bash
       env:
         HOST_URL: ${{ inputs.host_url }}
         ACTION_TOKEN: ${{ inputs.token }}
         PR: ${{ inputs.pr }}
         SHA: ${{ inputs.sha }}
+        BASE_REF: ${{ inputs.base_ref }}
       run: |
-        python - <<'PY'
+        python3 - <<'PY'
         import json, os, urllib.request
-        run = json.load(open(os.environ["RUNNER_TEMP"] + "/eval-run.json"))
+        with open(os.environ["RUNNER_TEMP"] + "/eval-run.json", encoding="utf-8") as fh:
+            run = json.load(fh)
         repo = os.environ["GITHUB_REPOSITORY"]
-        body = json.dumps({"repo": repo, "pr": int(os.environ["PR"]), "sha": os.environ["SHA"], "run": run}).encode()
+        body = json.dumps({
+            "repo": repo,
+            "pr": int(os.environ["PR"]),
+            "sha": os.environ["SHA"],
+            "base_ref": os.environ.get("BASE_REF", "main"),
+            "run": run,
+        }).encode("utf-8")
         req = urllib.request.Request(
             os.environ["HOST_URL"].rstrip("/") + "/action/result",
             data=body,
-            headers={"Content-Type": "application/json", "X-Eval-Action-Token": os.environ["ACTION_TOKEN"]},
+            headers={
+                "Content-Type": "application/json",
+                "X-Eval-Action-Token": os.environ["ACTION_TOKEN"],
+            },
         )
-        urllib.request.urlopen(req)
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            print(resp.read().decode("utf-8"))
         PY

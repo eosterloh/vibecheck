@@ -1,0 +1,84 @@
+name: release
+
+# Runs ONLY when a release tag (vX.Y.Z) is manually pushed. Never runs on branch pushes or PRs.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify tag matches core/pyproject.toml version
+        shell: bash
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("core/pyproject.toml", "rb"))["project"]["version"])')"
+          echo "tag=$TAG_VERSION package=$PKG_VERSION"
+          test "$TAG_VERSION" = "$PKG_VERSION"
+
+      - name: Run quality checks
+        run: |
+          uv sync --frozen
+          uv run ruff check . && uv run ruff format --check .
+          uv run mypy
+          uv run pytest -q
+          uv run evalbot calibrate --labels core/calibration/labels.jsonl --judge offline --samples 1 --check
+
+      - name: Build evalbot wheel and sdist
+        run: uv build core --out-dir dist
+
+      - name: Smoke-test isolated wheel install
+        shell: bash
+        run: |
+          uv venv /tmp/wheel-smoke --python 3.12
+          uv pip install --python /tmp/wheel-smoke dist/evalbot-*.whl
+          /tmp/wheel-smoke/bin/evalbot --version
+          /tmp/wheel-smoke/bin/evalbot --help
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: evalbot-dist
+          path: dist/
+
+  publish-pypi:
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: evalbot-dist
+          path: dist/
+      - name: Publish evalbot to PyPI (Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: [build-and-verify, publish-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: evalbot-dist
+          path: dist/
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

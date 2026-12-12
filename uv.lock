@@ -18,7 +18,7 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "evalcore",
+    "evalbot",
     "evalcore-workspace",
     "evalhost",
     "rag-app",
@@ -686,7 +686,7 @@ wheels = [
 ]
 
 [[package]]
-name = "evalcore"
+name = "evalbot"
 version = "0.1.0"
 source = { editable = "core" }
 dependencies = [
@@ -732,7 +732,7 @@ name = "evalcore-workspace"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "evalcore" },
+    { name = "evalbot" },
     { name = "evalhost" },
     { name = "rag-app" },
 ]
@@ -751,7 +751,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "evalcore", editable = "core" },
+    { name = "evalbot", editable = "core" },
     { name = "evalhost", editable = "host" },
     { name = "rag-app", editable = "demos/rag_app" },
 ]
@@ -774,7 +774,7 @@ version = "0.1.0"
 source = { editable = "host" }
 dependencies = [
     { name = "cryptography" },
-    { name = "evalcore" },
+    { name = "evalbot" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pyjwt" },
@@ -785,7 +785,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=43" },
-    { name = "evalcore", editable = "core" },
+    { name = "evalbot", editable = "core" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pyjwt", specifier = ">=2.9" },
@@ -2815,7 +2815,7 @@ name = "rag-app"
 version = "0.1.0"
 source = { editable = "demos/rag_app" }
 dependencies = [
-    { name = "evalcore" },
+    { name = "evalbot" },
     { name = "fastapi" },
     { name = "numpy" },
     { name = "uvicorn" },
@@ -2823,7 +2823,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "evalcore", editable = "core" },
+    { name = "evalbot", editable = "core" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "uvicorn", specifier = ">=0.30" },
