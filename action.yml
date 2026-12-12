@@ -56,15 +56,16 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Set up uv and Python 3.12
+    # No python-version input here: it makes setup-uv create .venv, which fails when the
+    # calling workflow already ran setup-uv with a python-version. uvx fetches 3.12 on demand.
+    - name: Set up uv
       uses: astral-sh/setup-uv@v5
-      with:
-        python-version: "3.12"
 
     - name: Run evalbot check
       id: gate
       shell: bash
       env:
+        UV_PYTHON: "3.12"
         ACTION_CORE: ${{ github.action_path }}/core
         EVALBOT_SPEC: ${{ inputs.evalbot_spec }}
         SUITE: ${{ inputs.suite }}
