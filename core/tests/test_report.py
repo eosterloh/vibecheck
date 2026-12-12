@@ -139,3 +139,11 @@ def test_terminal_render_fits_80_columns() -> None:
     assert all(len(line) <= 80 for line in table.splitlines())
     for value in ("faithfulness", "0.981", "0.702", "−0.279", "−0.35…−0.21", "0.011", "58 ms", "561 ms"):
         assert value in table
+
+
+def test_fail_verdict_omits_borderline_warning_footnote() -> None:
+    gate = sample_gate().model_copy(update={"borderline": True, "pr_runs": 2})
+    md = render_markdown(gate)
+    assert "reported as a warning" not in md
+    warn_gate = gate.model_copy(update={"verdict": "warn"})
+    assert "reported as a warning" in render_markdown(warn_gate)

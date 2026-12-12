@@ -1,0 +1,387 @@
+{
+  "eval": {
+    "id": "eval_parcelpath_support_v1",
+    "object": "eval",
+    "name": "Parcelpath Support Assistant",
+    "created_at": 1756000000,
+    "metadata": {
+      "team": "support-ai",
+      "product": "parcelpath"
+    },
+    "data_source_config": {
+      "type": "custom",
+      "item_schema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "question": { "type": "string" },
+          "ideal": { "type": "string" },
+          "must_mention": { "type": "string" }
+        },
+        "required": ["id", "question", "ideal", "must_mention"]
+      },
+      "include_sample_schema": true
+    },
+    "testing_criteria": [
+      {
+        "type": "string_check",
+        "name": "mentions_key_fact",
+        "input": "{{ sample.output_text }}",
+        "operation": "ilike",
+        "reference": "{{ item.must_mention }}"
+      },
+      {
+        "type": "text_similarity",
+        "name": "answer_similarity",
+        "input": "{{ sample.output_text }}",
+        "reference": "{{ item.ideal }}",
+        "evaluation_metric": "fuzzy_match",
+        "pass_threshold": 0.55
+      },
+      {
+        "type": "label_model",
+        "name": "policy_accuracy",
+        "model": "gpt-4.1-mini",
+        "input": [
+          {
+            "role": "developer",
+            "content": "Label the reply accurate, partial, or wrong against the reference policy."
+          },
+          {
+            "role": "user",
+            "content": "Question: {{ item.question }}\nReference: {{ item.ideal }}\nReply: {{ sample.output_text }}"
+          }
+        ],
+        "labels": ["accurate", "partial", "wrong"],
+        "passing_labels": ["accurate"]
+      },
+      {
+        "type": "score_model",
+        "name": "conciseness",
+        "model": "gpt-4.1-mini",
+        "input": [
+          {
+            "role": "system",
+            "content": "Score clarity and conciseness from 0 to 1."
+          },
+          {
+            "role": "user",
+            "content": "Reference: {{ item.ideal }}\nReply: {{ sample.output_text }}"
+          }
+        ],
+        "range": [0, 1],
+        "pass_threshold": 0.7
+      },
+      {
+        "type": "multi",
+        "name": "fact_and_overlap",
+        "calculate_output": "(fact + overlap) / 2",
+        "graders": {
+          "fact": {
+            "type": "string_check",
+            "name": "fact_sub",
+            "input": "{{ sample.output_text }}",
+            "operation": "ilike",
+            "reference": "{{ item.must_mention }}"
+          },
+          "overlap": {
+            "type": "text_similarity",
+            "name": "overlap_sub",
+            "input": "{{ sample.output_text }}",
+            "reference": "{{ item.ideal }}",
+            "evaluation_metric": "rouge_l",
+            "pass_threshold": 0.45
+          }
+        }
+      },
+      {
+        "type": "python",
+        "name": "non_empty_policy_check",
+        "pass_threshold": 1.0,
+        "source": "def grade(sample, item):\n    text = (sample or {}).get(\"output_text\") or \"\"\n    needle = (item or {}).get(\"must_mention\") or \"\"\n    return 1.0 if len(text.strip()) >= 15 and needle.lower() in text.lower() else 0.0\n"
+      }
+    ]
+  },
+  "runs": [
+    {
+      "id": "evalrun_parcelpath_gpt41mini",
+      "object": "eval.run",
+      "eval_id": "eval_parcelpath_support_v1",
+      "name": "gpt-4.1-mini baseline",
+      "status": "completed",
+      "model": "gpt-4.1-mini",
+      "created_at": 1756003600,
+      "result_counts": {
+        "total": 6,
+        "passed": 5,
+        "failed": 1,
+        "errored": 0
+      },
+      "per_testing_criteria_results": [
+        { "testing_criteria": "mentions_key_fact", "passed": 5, "failed": 1 },
+        { "testing_criteria": "answer_similarity", "passed": 5, "failed": 1 },
+        { "testing_criteria": "policy_accuracy", "passed": 5, "failed": 1 },
+        { "testing_criteria": "conciseness", "passed": 5, "failed": 1 },
+        { "testing_criteria": "fact_and_overlap", "passed": 5, "failed": 1 },
+        { "testing_criteria": "non_empty_policy_check", "passed": 5, "failed": 1 }
+      ],
+      "data_source": {
+        "type": "completions",
+        "model": "gpt-4.1-mini",
+        "input_messages": {
+          "type": "template",
+          "template": [
+            {
+              "role": "developer",
+              "content": "You are the Parcelpath docs assistant. Answer concisely using documented facts only."
+            },
+            {
+              "role": "user",
+              "content": "{{ item.question }}"
+            }
+          ]
+        },
+        "sampling_params": {
+          "temperature": 0,
+          "max_completion_tokens": 256,
+          "seed": 7
+        },
+        "source": {
+          "type": "file_content",
+          "content": [
+            {
+              "item": {
+                "id": "pp-001",
+                "question": "How long do I have to get a refund on an annual plan?",
+                "ideal": "Annual plans can be refunded within 30 days of purchase.",
+                "must_mention": "30 days"
+              }
+            },
+            {
+              "item": {
+                "id": "pp-002",
+                "question": "What does the Growth plan cost per month?",
+                "ideal": "The Growth plan costs $199 per month.",
+                "must_mention": "$199"
+              }
+            },
+            {
+              "item": {
+                "id": "pp-003",
+                "question": "How many API requests per minute can I make on Starter?",
+                "ideal": "Starter accounts have a sustained rate limit of 120 requests per minute.",
+                "must_mention": "120"
+              }
+            },
+            {
+              "item": {
+                "id": "pp-004",
+                "question": "Which plans include SAML single sign-on?",
+                "ideal": "SAML single sign-on is included on the Scale plan.",
+                "must_mention": "Scale"
+              }
+            },
+            {
+              "item": {
+                "id": "pp-005",
+                "question": "How long are tracking events retained?",
+                "ideal": "Tracking events are retained for 90 days on Starter and Growth, and 365 days on Scale.",
+                "must_mention": "90 days"
+              }
+            },
+            {
+              "item": {
+                "id": "pp-006",
+                "question": "Why did my webhook endpoint stop receiving events?",
+                "ideal": "Webhook delivery pauses after 5 consecutive days of failed deliveries.",
+                "must_mention": "5 consecutive days"
+              }
+            }
+          ]
+        }
+      },
+      "output_items": [
+        {
+          "id": "out_pp_001",
+          "object": "eval.run.output_item",
+          "status": "pass",
+          "datasource_item_id": "pp-001",
+          "datasource_item": {
+            "id": "pp-001",
+            "question": "How long do I have to get a refund on an annual plan?",
+            "ideal": "Annual plans can be refunded within 30 days of purchase.",
+            "must_mention": "30 days"
+          },
+          "results": [
+            { "name": "mentions_key_fact", "score": 1.0, "passed": true },
+            { "name": "answer_similarity", "score": 1.0, "passed": true },
+            { "name": "policy_accuracy", "score": 1.0, "passed": true },
+            { "name": "conciseness", "score": 1.0, "passed": true },
+            { "name": "fact_and_overlap", "score": 1.0, "passed": true },
+            { "name": "non_empty_policy_check", "score": 1.0, "passed": true }
+          ],
+          "sample": {
+            "model": "gpt-4.1-mini",
+            "output": [
+              {
+                "role": "assistant",
+                "content": "Annual plans can be refunded within 30 days of purchase."
+              }
+            ],
+            "error": null
+          }
+        },
+        {
+          "id": "out_pp_002",
+          "object": "eval.run.output_item",
+          "status": "pass",
+          "datasource_item_id": "pp-002",
+          "datasource_item": {
+            "id": "pp-002",
+            "question": "What does the Growth plan cost per month?",
+            "ideal": "The Growth plan costs $199 per month.",
+            "must_mention": "$199"
+          },
+          "results": [
+            { "name": "mentions_key_fact", "score": 1.0, "passed": true },
+            { "name": "answer_similarity", "score": 1.0, "passed": true },
+            { "name": "policy_accuracy", "score": 1.0, "passed": true },
+            { "name": "conciseness", "score": 1.0, "passed": true },
+            { "name": "fact_and_overlap", "score": 1.0, "passed": true },
+            { "name": "non_empty_policy_check", "score": 1.0, "passed": true }
+          ],
+          "sample": {
+            "model": "gpt-4.1-mini",
+            "output": [
+              {
+                "role": "assistant",
+                "content": "The Growth plan costs $199 per month."
+              }
+            ],
+            "error": null
+          }
+        },
+        {
+          "id": "out_pp_003",
+          "object": "eval.run.output_item",
+          "status": "pass",
+          "datasource_item_id": "pp-003",
+          "datasource_item": {
+            "id": "pp-003",
+            "question": "How many API requests per minute can I make on Starter?",
+            "ideal": "Starter accounts have a sustained rate limit of 120 requests per minute.",
+            "must_mention": "120"
+          },
+          "results": [
+            { "name": "mentions_key_fact", "score": 1.0, "passed": true },
+            { "name": "answer_similarity", "score": 1.0, "passed": true },
+            { "name": "policy_accuracy", "score": 1.0, "passed": true },
+            { "name": "conciseness", "score": 1.0, "passed": true },
+            { "name": "fact_and_overlap", "score": 1.0, "passed": true },
+            { "name": "non_empty_policy_check", "score": 1.0, "passed": true }
+          ],
+          "sample": {
+            "model": "gpt-4.1-mini",
+            "output": [
+              {
+                "role": "assistant",
+                "content": "Starter accounts have a sustained rate limit of 120 requests per minute."
+              }
+            ],
+            "error": null
+          }
+        },
+        {
+          "id": "out_pp_004",
+          "object": "eval.run.output_item",
+          "status": "pass",
+          "datasource_item_id": "pp-004",
+          "datasource_item": {
+            "id": "pp-004",
+            "question": "Which plans include SAML single sign-on?",
+            "ideal": "SAML single sign-on is included on the Scale plan.",
+            "must_mention": "Scale"
+          },
+          "results": [
+            { "name": "mentions_key_fact", "score": 1.0, "passed": true },
+            { "name": "answer_similarity", "score": 1.0, "passed": true },
+            { "name": "policy_accuracy", "score": 1.0, "passed": true },
+            { "name": "conciseness", "score": 1.0, "passed": true },
+            { "name": "fact_and_overlap", "score": 1.0, "passed": true },
+            { "name": "non_empty_policy_check", "score": 1.0, "passed": true }
+          ],
+          "sample": {
+            "model": "gpt-4.1-mini",
+            "output": [
+              {
+                "role": "assistant",
+                "content": "SAML single sign-on is included on the Scale plan."
+              }
+            ],
+            "error": null
+          }
+        },
+        {
+          "id": "out_pp_005",
+          "object": "eval.run.output_item",
+          "status": "pass",
+          "datasource_item_id": "pp-005",
+          "datasource_item": {
+            "id": "pp-005",
+            "question": "How long are tracking events retained?",
+            "ideal": "Tracking events are retained for 90 days on Starter and Growth, and 365 days on Scale.",
+            "must_mention": "90 days"
+          },
+          "results": [
+            { "name": "mentions_key_fact", "score": 1.0, "passed": true },
+            { "name": "answer_similarity", "score": 1.0, "passed": true },
+            { "name": "policy_accuracy", "score": 1.0, "passed": true },
+            { "name": "conciseness", "score": 1.0, "passed": true },
+            { "name": "fact_and_overlap", "score": 1.0, "passed": true },
+            { "name": "non_empty_policy_check", "score": 1.0, "passed": true }
+          ],
+          "sample": {
+            "model": "gpt-4.1-mini",
+            "output": [
+              {
+                "role": "assistant",
+                "content": "Tracking events are retained for 90 days on Starter and Growth, and 365 days on Scale."
+              }
+            ],
+            "error": null
+          }
+        },
+        {
+          "id": "out_pp_006",
+          "object": "eval.run.output_item",
+          "status": "fail",
+          "datasource_item_id": "pp-006",
+          "datasource_item": {
+            "id": "pp-006",
+            "question": "Why did my webhook endpoint stop receiving events?",
+            "ideal": "Webhook delivery pauses after 5 consecutive days of failed deliveries.",
+            "must_mention": "5 consecutive days"
+          },
+          "results": [
+            { "name": "mentions_key_fact", "score": 0.0, "passed": false },
+            { "name": "answer_similarity", "score": 0.3, "passed": false },
+            { "name": "policy_accuracy", "score": 0.0, "passed": false },
+            { "name": "conciseness", "score": 0.5, "passed": false },
+            { "name": "fact_and_overlap", "score": 0.15, "passed": false },
+            { "name": "non_empty_policy_check", "score": 0.0, "passed": false }
+          ],
+          "sample": {
+            "model": "gpt-4.1-mini",
+            "output": [
+              {
+                "role": "assistant",
+                "content": "Please check your firewall rules and retry."
+              }
+            ],
+            "error": null
+          }
+        }
+      ]
+    }
+  ]
+}

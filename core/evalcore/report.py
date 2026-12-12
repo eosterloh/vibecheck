@@ -178,15 +178,16 @@ def render_markdown(gate: GateResult, *, pr: list[RunResult] | None = None, tone
         "measured noise floor (3 baseline runs + judge self-consistency) and the paired-bootstrap CI is entirely below "
         "zero.</sub>",
     ]
-    if gate.borderline and gate.pr_runs < 2:
-        lines.append(
-            "<sub>Borderline: the CI crosses the fail threshold; a second PR run is recommended.</sub>"
-        )
-    elif gate.borderline:
-        lines.append(
-            f"<sub>Still borderline after {gate.pr_runs} PR runs: the CI straddles the fail threshold, "
-            "so it is reported as a warning, not a failure.</sub>"
-        )
+    if gate.borderline and gate.verdict != "fail":
+        if gate.pr_runs < 2:
+            lines.append(
+                "<sub>Borderline: the CI crosses the fail threshold; a second PR run is recommended.</sub>"
+            )
+        else:
+            lines.append(
+                f"<sub>Still borderline after {gate.pr_runs} PR runs: the CI straddles the fail threshold, "
+                "so it is reported as a warning, not a failure.</sub>"
+            )
     if gate.notes:
         # A bare ">" between notes keeps each one its own paragraph instead of merging into one line.
         lines += ["", "\n>\n".join(f"> {n}" for n in gate.notes)]

@@ -20,7 +20,7 @@ import typer
 from rich.console import Console
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeElapsedColumn
 
-from . import llm
+from . import __version__, llm
 from .cache import JudgeCache
 from .models import Baseline, GateConfig, HttpTarget, RunResult, Suite
 from .report import print_baseline, print_gate, print_run, render_json, render_markdown
@@ -49,11 +49,33 @@ DEFAULT_BODY = '{"question": "{{input}}"}'
 
 app = typer.Typer(
     name="evalbot",
-    help="Zero-config eval CI: generate a suite from your docs, run it against your endpoint, gate real regressions.",
+    help="vibecheck eval CLI: generate a suite from your docs, run it against an endpoint, gate real regressions.",
     no_args_is_help=True,
     add_completion=False,
     pretty_exceptions_enable=False,
 )
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        typer.echo(f"evalbot {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    version: bool = typer.Option(
+        False,
+        "--version",
+        "-V",
+        help="Show the evalbot version and exit.",
+        callback=_version_callback,
+        is_eager=True,
+    ),
+) -> None:
+    """Eval gate CLI for LLM apps (exit codes: 0 pass, 1 fail, 2 warn, 3 infra error)."""
+
+
 console = Console()
 err = Console(stderr=True)
 
@@ -142,8 +164,10 @@ def probe(
     url: str = typer.Option(..., "--url", help="Endpoint URL (${ENV} placeholders allowed)."),
     header: list[str] = typer.Option([], "--header", "-H", help="'Name: value' (repeatable)."),
     body: str = typer.Option(DEFAULT_BODY, "--body", help="Jinja body template; {{input}} is the question."),
-    sample_input: str = typer.Option("What can you help me with?", "--input"),
-    method: str = typer.Option("POST", "--method"),
+    sample_input: str = typer.Option(
+        "What can you help me with?", "--input", help="Sample question sent during the probe call."
+    ),
+    method: str = typer.Option("POST", "--method", help="HTTP method (POST or GET)."),
 ) -> None:
     """Call the endpoint once and suggest JSONPaths for answer / contexts / doc ids."""
     from .adapters import probe_endpoint
@@ -183,16 +207,24 @@ def init(
     ),
     n: int = typer.Option(40, "--n", help="Suite size (clamped to 30-60)."),
     seed: int = typer.Option(7, "--seed", help="Random seed (generation is deterministic per seed)."),
-    out: Path = typer.Option(DEFAULT_SUITE, "--out"),
-    name: str | None = typer.Option(None, "--name"),
-    header: list[str] = typer.Option([], "--header", "-H"),
-    body: str = typer.Option(DEFAULT_BODY, "--body"),
-    answer_path: str | None = typer.Option(None, "--answer-path"),
-    contexts_path: str | None = typer.Option(None, "--contexts-path"),
-    doc_ids_path: str | None = typer.Option(None, "--doc-ids-path"),
-    backend: str = typer.Option("auto", "--backend", help="auto | offline | llm | ragas"),
-    gen_model: str = typer.Option("default", "--gen-model"),
-    do_probe: bool = typer.Option(True, "--probe/--no-probe"),
+    out: Path = typer.Option(DEFAULT_SUITE, "--out", help="Output path for suite.yaml."),
+    name: str | None = typer.Option(None, "--name", help="Suite name (defaults to current directory name)."),
+    header: list[str] = typer.Option(
+        [], "--header", "-H", help="'Name: value' using ${ENV} placeholders (repeatable)."
+    ),
+    body: str = typer.Option(DEFAULT_BODY, "--body", help="Jinja request body template."),
+    answer_path: str | None = typer.Option(None, "--answer-path", help="JSONPath to the model answer."),
+    contexts_path: str | None = typer.Option(
+        None, "--contexts-path", help="JSONPath to retrieved context chunks."
+    ),
+    doc_ids_path: str | None = typer.Option(
+        None, "--doc-ids-path", help="JSONPath to retrieved document IDs."
+    ),
+    backend: str = typer.Option("auto", "--backend", help="Case generator: auto | offline | llm | ragas."),
+    gen_model: str = typer.Option("default", "--gen-model", help="LiteLLM model for --backend llm."),
+    do_probe: bool = typer.Option(
+        True, "--probe/--no-probe", help="Probe --url once to infer response JSONPaths."
+    ),
     force: bool = typer.Option(False, "--force", help="Overwrite an existing suite."),
     allow_inline_secrets: bool = typer.Option(
         False,
@@ -284,20 +316,20 @@ def init(
 @app.command()
 @infra_errors
 def run(
-    suite: Path = typer.Option(DEFAULT_SUITE, "--suite"),
+    suite: Path = typer.Option(DEFAULT_SUITE, "--suite", help="Path to suite.yaml."),
     target_url: str | None = typer.Option(
         None, "--target-url", help="Override target.url (e.g. a preview deploy)."
     ),
-    runs: int = typer.Option(1, "--runs"),
-    concurrency: int | None = typer.Option(None, "--concurrency"),
+    runs: int = typer.Option(1, "--runs", help="Number of times to execute the suite."),
+    concurrency: int | None = typer.Option(None, "--concurrency", help="Max in-flight target requests."),
     out: Path | None = typer.Option(None, "--out", help="RunResult JSON (or a directory when --runs > 1)."),
     judge: str | None = typer.Option(None, "--judge", help="default | strict | offline | <litellm model>"),
     samples: int | None = typer.Option(None, "--samples", help="Judge samples per case (k)."),
-    label: str = typer.Option("run", "--label"),
+    label: str = typer.Option("run", "--label", help="Run label prefix for output filenames."),
     allow_python: bool = typer.Option(
         False, "--allow-python", help="Run imported python graders (sandboxed)."
     ),
-    no_cache: bool = typer.Option(False, "--no-cache"),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Bypass the SQLite judge cache."),
 ) -> None:
     """Run the suite and write RunResult JSON."""
     s = load_suite(suite)
@@ -334,17 +366,19 @@ def _make_baseline(runs: list[RunResult], metrics: list[str]) -> Baseline:
 @app.command()
 @infra_errors
 def baseline(
-    suite: Path = typer.Option(DEFAULT_SUITE, "--suite"),
-    target_url: str | None = typer.Option(None, "--target-url"),
-    runs: int | None = typer.Option(None, "--runs", help="Defaults to gate.baseline_runs (3)."),
-    out: Path = typer.Option(DEFAULT_BASELINE, "--out"),
+    suite: Path = typer.Option(DEFAULT_SUITE, "--suite", help="Path to suite.yaml."),
+    target_url: str | None = typer.Option(None, "--target-url", help="Override target.url for baseline."),
+    runs: int | None = typer.Option(None, "--runs", help="Number of baseline runs (default 3)."),
+    out: Path = typer.Option(DEFAULT_BASELINE, "--out", help="Output path for baseline.json."),
     from_run: list[Path] = typer.Option(
         [], "--from-run", help="Build from existing RunResult files instead."
     ),
-    concurrency: int | None = typer.Option(None, "--concurrency"),
-    judge: str | None = typer.Option(None, "--judge"),
-    allow_python: bool = typer.Option(False, "--allow-python"),
-    no_cache: bool = typer.Option(False, "--no-cache"),
+    concurrency: int | None = typer.Option(None, "--concurrency", help="Max in-flight target requests."),
+    judge: str | None = typer.Option(None, "--judge", help="default | strict | offline | <litellm model>"),
+    allow_python: bool = typer.Option(
+        False, "--allow-python", help="Run imported python graders (sandboxed)."
+    ),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Bypass the SQLite judge cache."),
 ) -> None:
     """Run the suite N times on main and store runs + noise stats in baseline.json."""
     s = load_suite(suite)
@@ -390,17 +424,17 @@ def _emit(gate: Any, fmt: str, out: Path | None, pr: list[RunResult]) -> None:
 @infra_errors
 def compare(
     run: list[Path] = typer.Option(..., "--run", help="PR RunResult JSON (repeat for reruns)."),
-    baseline: Path = typer.Option(DEFAULT_BASELINE, "--baseline"),
+    baseline: Path = typer.Option(DEFAULT_BASELINE, "--baseline", help="Path to baseline.json."),
     suite: Path | None = typer.Option(
         None, "--suite", help="For gate config + metric list (default .evals/suite.yaml)."
     ),
-    fmt: str = typer.Option("table", "--format", help="table | md | json"),
-    fail_on: str = typer.Option("fail", "--fail-on", help="fail | warn"),
+    fmt: str = typer.Option("table", "--format", help="Output format: table | md | json."),
+    fail_on: str = typer.Option("fail", "--fail-on", help="Non-zero exit threshold: fail | warn."),
     decider: str | None = typer.Option(
-        None, "--decider", help="auto | stats | jev (overrides suite gate.decider)"
+        None, "--decider", help="auto | stats | jev (overrides suite gate.decider)."
     ),
     out: Path | None = typer.Option(None, "--out", help="Write the md/json scorecard here."),
-    seed: int = typer.Option(0, "--seed"),
+    seed: int = typer.Option(0, "--seed", help="Bootstrap RNG seed."),
 ) -> None:
     """Gate PR run(s) against the baseline and print the scorecard."""
     from .stats.jev import JevGate
@@ -418,20 +452,22 @@ def compare(
 @app.command()
 @infra_errors
 def check(
-    suite: Path = typer.Option(DEFAULT_SUITE, "--suite"),
-    baseline: Path = typer.Option(DEFAULT_BASELINE, "--baseline"),
-    target_url: str | None = typer.Option(None, "--target-url"),
-    fmt: str = typer.Option("table", "--format", help="table | md | json"),
-    fail_on: str = typer.Option("fail", "--fail-on"),
-    out: Path | None = typer.Option(None, "--out"),
+    suite: Path = typer.Option(DEFAULT_SUITE, "--suite", help="Path to suite.yaml."),
+    baseline: Path = typer.Option(DEFAULT_BASELINE, "--baseline", help="Path to baseline.json."),
+    target_url: str | None = typer.Option(None, "--target-url", help="Override target.url for PR build."),
+    fmt: str = typer.Option("table", "--format", help="Output format: table | md | json."),
+    fail_on: str = typer.Option("fail", "--fail-on", help="Non-zero exit threshold: fail | warn."),
+    out: Path | None = typer.Option(None, "--out", help="Write the md/json scorecard here."),
     save_runs: Path | None = typer.Option(None, "--save-runs", help="Directory for the PR RunResult files."),
     rerun: bool = typer.Option(
         True, "--rerun/--no-rerun", help="Auto-rerun once when the verdict is borderline."
     ),
-    judge: str | None = typer.Option(None, "--judge"),
-    concurrency: int | None = typer.Option(None, "--concurrency"),
-    allow_python: bool = typer.Option(False, "--allow-python"),
-    no_cache: bool = typer.Option(False, "--no-cache"),
+    judge: str | None = typer.Option(None, "--judge", help="default | strict | offline | <litellm model>"),
+    concurrency: int | None = typer.Option(None, "--concurrency", help="Max in-flight target requests."),
+    allow_python: bool = typer.Option(
+        False, "--allow-python", help="Run imported python graders (sandboxed)."
+    ),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Bypass the SQLite judge cache."),
 ) -> None:
     """Run once against a PR target, gate it, and rerun once if borderline (run + compare in one step)."""
     from .stats.jev import JevGate
@@ -470,8 +506,8 @@ def check(
 @infra_errors
 def accept(
     run: Path = typer.Option(..., "--run", help="RunResult to pin into the rolling baseline."),
-    baseline: Path = typer.Option(DEFAULT_BASELINE, "--baseline"),
-    suite: Path | None = typer.Option(None, "--suite"),
+    baseline: Path = typer.Option(DEFAULT_BASELINE, "--baseline", help="Path to baseline.json."),
+    suite: Path | None = typer.Option(None, "--suite", help="Path to suite.yaml for gate config."),
     keep: int | None = typer.Option(None, "--keep", help="Window size (default gate.baseline_runs)."),
 ) -> None:
     """Accept a run as the new baseline (rolling window of the last N main runs)."""
@@ -508,7 +544,7 @@ def import_openai(
     allow_python: bool = typer.Option(
         False, "--allow-python", help="Map python graders (run sandboxed, opt-in)."
     ),
-    out: Path = typer.Option(DEFAULT_SUITE, "--out"),
+    out: Path = typer.Option(DEFAULT_SUITE, "--out", help="Output path for generated suite.yaml."),
 ) -> None:
     """Convert OpenAI evals into suite.yaml + MIGRATION_REPORT.md. The API key is used in-process only."""
     from .importers.openai import import_file, import_live, write_outputs
@@ -544,14 +580,18 @@ def import_openai(
 @app.command()
 @infra_errors
 def calibrate(
-    labels: Path = typer.Option(Path("core/calibration/labels.jsonl"), "--labels"),
-    judge: str = typer.Option("default", "--judge"),
-    samples: int = typer.Option(2, "--samples"),
-    out: Path = typer.Option(Path("core/calibration/REPORT.md"), "--out"),
+    labels: Path = typer.Option(
+        Path("core/calibration/labels.jsonl"), "--labels", help="Hand-labelled calibration JSONL."
+    ),
+    judge: str = typer.Option("default", "--judge", help="Judge model: default | strict | offline."),
+    samples: int = typer.Option(2, "--samples", help="Judge samples per case (k)."),
+    out: Path = typer.Option(
+        Path("core/calibration/REPORT.md"), "--out", help="Report markdown output path."
+    ),
     check: bool = typer.Option(
         False,
         "--check",
-        help="Exit 1 when faithfulness/correctness κ or injection detection miss the week-1 targets.",
+        help="Exit 1 when faithfulness/correctness kappa or injection detection miss targets.",
     ),
 ) -> None:
     """Score hand-labelled cases with the judge; report accuracy, Cohen's κ, Spearman, injection detection."""
