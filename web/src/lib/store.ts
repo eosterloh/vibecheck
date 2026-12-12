@@ -1,4 +1,6 @@
+import { accessSync, constants } from "fs";
 import { mkdir, readFile, writeFile } from "fs/promises";
+import { tmpdir } from "os";
 import path from "path";
 
 export type CaseDetail = {
@@ -89,8 +91,33 @@ export class FileStore {
   }
 }
 
+function isDirWritable(dir: string): boolean {
+  try {
+    accessSync(dir, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function storePath(): string {
-  return process.env.DASHBOARD_DATA ?? path.join(process.cwd(), ".dashboard-data", "store.json");
+  if (process.env.DASHBOARD_DATA) {
+    return process.env.DASHBOARD_DATA;
+  }
+  if (process.env.VERCEL || !isDirWritable(process.cwd())) {
+    return path.join(tmpdir(), "vibecheck-dashboard", "store.json");
+  }
+  return path.join(process.cwd(), ".dashboard-data", "store.json");
+}
+
+export function parseCaseDetails(raw?: string): CaseDetail[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CaseDetail[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 export function getStore(): FileStore {

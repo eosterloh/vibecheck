@@ -1,12 +1,12 @@
 import { fromHost } from "@/lib/host";
-import { getStore, type RunRow } from "@/lib/store";
+import { getStore, parseCaseDetails, type RunRow } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
 function withCases(rows: Array<RunRow & { detail?: string }>): RunRow[] {
   return rows.map((row) => ({
     ...row,
-    cases: row.cases?.length ? row.cases : row.detail ? (JSON.parse(row.detail) as RunRow["cases"]) : [],
+    cases: row.cases?.length ? row.cases : parseCaseDetails(row.detail),
   }));
 }
 
@@ -17,7 +17,14 @@ export default async function RunsPage() {
     <>
       <h1>Runs</h1>
       {runs.length === 0 ? (
-        <p className="muted">No gated pull requests yet.</p>
+        <div className="card">
+          <p className="muted">
+            No gated pull requests yet.{" "}
+            {!process.env.EVALHOST_URL && !process.env.DATABASE_URL
+              ? "Set EVALHOST_URL or DATABASE_URL to connect this dashboard to live runs."
+              : "Open a pull request on an installed repo to see scorecards here."}
+          </p>
+        </div>
       ) : (
         runs.map((run) => (
           <article className="card" key={run.id}>
