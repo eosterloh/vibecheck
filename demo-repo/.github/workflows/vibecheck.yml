@@ -1,0 +1,42 @@
+name: vibecheck
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  eval-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Start Parcelpath demo app
+        shell: bash
+        run: |
+          uv sync
+          uv run python -m rag_app --host 127.0.0.1 --port 8851 > /tmp/rag-app.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8851/health >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 0.25
+          done
+          cat /tmp/rag-app.log
+          exit 1
+
+      - name: Gate pull request with vibecheck
+        uses: eosterloh/vibecheck@main
+        with:
+          suite: .evals/suite.yaml
+          baseline: .evals/baseline.json
+          target_url: http://127.0.0.1:8851/ask
+          judge: offline
+          post_comment: "true"

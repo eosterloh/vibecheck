@@ -1,0 +1,7 @@
+# Real user questions (seeds). evalbot paraphrases each one twice and finds the reference answer in the docs.
+How do I get my money back on an annual plan?
+What does the Growth plan cost per month?
+How many API requests per minute can I make?
+Can we log in with SAML single sign-on?
+How long do you keep tracking events?
+Why did my webhook endpoint stop receiving events?
