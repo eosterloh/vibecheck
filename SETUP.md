@@ -1,29 +1,38 @@
-# What you do before this can take money or read private repos
+# Setup and go-live checklist
 
-Nothing in this repo deploys itself or charges a card. The checks below are the human steps. Each one is a variable the code already reads. Until it is set, the matching command refuses instead of guessing.
+Nothing in this repo deploys itself, publishes packages, or charges a card. Code prep for Phase 1 is complete; the steps below are the remaining human-only actions. Until each variable is set, the matching command refuses or degrades cleanly instead of guessing.
 
-The product name in the dashboard copy is provisional. Code identifiers stay `evalcore`, `evalbot`, and `evalhost`.
+Provisional product name in user-facing copy: **vibecheck**. Code identifiers: `evalcore` (Python module), `evalbot` (PyPI distribution and CLI), and `evalhost` (webhook host).
+
+## Ordered human steps to go live
+
+1. **Confirm GitHub Actions CI is green (section 1):** merge the Phase 1 PR to `main` and confirm **ci** passes on GitHub.
+2. **Deploy the landing page / dashboard on Vercel (section 3):** create a Vercel project with Root Directory = `web`. It deploys cleanly with **zero env vars** (`/` is static, `/login` and `/app` degrade gracefully with no 500s). Add Neon, OAuth, `SECRET_BOX_KEY`, and `EVALHOST_URL` once ready for sign-in.
+3. **Deploy `evalhost` (section 7):** deploy to Fly (with volume) or Docker with `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `EVALHOST_ACTION_TOKEN`, and `SECRET_BOX_KEY`. Confirm `GET /health` returns `{"ok":"true","service":"evalhost"}`.
+4. **Wire up the GitHub App (section 2):** set the webhook URL on `evalbot-eosterloh` (App ID `5424942`) to `https://<host>/webhook`, then install it on a repository you control.
+5. **Publish `evalbot` to PyPI and tag `v0.1.0` ([docs/RELEASE.md](docs/RELEASE.md)):** add the `evalbot` Trusted Publisher on pypi.org, push tag `v0.1.0` to trigger `.github/workflows/release.yml`, and verify `uvx evalbot --version`.
+6. **Create the public demo repo:** run `./scripts/make_demo_repo.sh` (with `ACTION_REF=v0.1.0` after tagging) to create `eosterloh/vibecheck-demo` and open the three demo PRs (pass, blocked regression, latency warning).
+7. **Stripe test mode + Familiar ingest (sections 4 and 8):** create test-mode products/webhook on Stripe, leave live keys unset, and mint an ingest token for `eosterloh/familiar`.
+8. **Launch outreach ([docs/LAUNCH_DRAFTS.md](docs/LAUNCH_DRAFTS.md)):** replace `<DASHBOARD_URL>` and `<DEMO_REPO_URL>` with the live URLs and post/send when ready.
+
+---
 
 ## 1. GitHub Actions on this repo
 
-The workflow `.github/workflows/ci.yml` is in the repo and GitHub reports it as active. As of this writing the Actions API showed **zero runs**, and `GET /repos/eosterloh/vibecheck/actions/permissions` returned **403 Resource not accessible by integration** for the token this environment uses. Commits on `main` are authored by `Cursor Agent <cursoragent@cursor.com>`.
+The workflow `.github/workflows/ci.yml` is active on `main`. Commits pushed by an integration or bot token without the `workflows` permission may not auto-trigger Actions.
 
-GitHub does not start workflows from the `GITHUB_TOKEN`, and a GitHub App push starts workflows only when that app has the **workflows** permission. A push from the Cursor agent can land the workflow file and still never queue a run.
+Do this once from your user account:
 
-Do this once, from your user account:
-
-1. Repo **Settings → Actions → General**. Allow all actions and reusable workflows.
-2. Workflow permissions: **Read and write**.
-3. For this private repo, **Settings → Billing and plans** and set a spending limit above $0. A $0 limit leaves Actions idle.
-4. Confirm the GitHub App (or the token) that pushes to the repo has the **workflows** permission. Without it, later agent pushes still will not start CI.
-5. Open the **Actions** tab, choose **ci**, and **Run workflow**. `workflow_dispatch` is on the workflow so this works even when a push did not start a run.
-6. A green run is the proof. `ruff`, `mypy`, non-live `pytest`, offline calibration `--check`, the quick acceptance script, and the dashboard `vitest` / `next build` are the jobs.
+1. Repo **Settings -> Actions -> General**: allow all actions and reusable workflows; workflow permissions **Read and write**.
+2. If the repo is private, check **Settings -> Billing and plans** and ensure the spending limit is above `$0`.
+3. Open the **Actions** tab, choose **ci**, and click **Run workflow** (`workflow_dispatch`).
+4. Confirm green runs for `ruff`, `mypy`, non-live `pytest`, offline calibration `--check`, `demos/acceptance.py --quick`, `vitest`, and `next build`.
 
 ## 2. GitHub App
 
-The GitHub App `evalbot-eosterloh` (App ID `5424942`) is registered and is not installed. Leave it uninstalled until the host in section 7 is up and `GET /health` returns `{"ok":"true","service":"evalhost"}`. The permissions below are the ones that App should keep.
+The GitHub App `evalbot-eosterloh` (App ID `5424942`) is registered and not yet installed. Leave it uninstalled until `evalhost` is up and `GET /health` succeeds.
 
-Permissions, and no more:
+Permissions (and no more):
 
 | Permission | Access |
 |---|---|
@@ -37,81 +46,73 @@ Permissions, and no more:
 Subscribe to: Pull request, Issue comment, Deployment status, Installation.
 
 - Set the webhook URL to `https://<your-host>/webhook`.
-- Generate a webhook secret. Put it in `GITHUB_WEBHOOK_SECRET`.
-- Generate a private key. Put the PEM in `GITHUB_APP_PRIVATE_KEY` (newlines as `\n` are accepted). Put the numeric App id in `GITHUB_APP_ID`.
-- `evalhost serve` refuses to listen without the webhook secret. It drains the job queue in-process. Set `EVALHOST_WORKER=external` and run `evalhost work` when the worker is a separate process. `MODAL_TOKEN_ID` is optional and is not required for the local worker.
+- Generate a webhook secret and set `GITHUB_WEBHOOK_SECRET`.
+- Generate a private key, set `GITHUB_APP_PRIVATE_KEY` (literal `\n` newlines accepted), and set `GITHUB_APP_ID=5424942`.
+- `evalhost serve` refuses to listen without `GITHUB_WEBHOOK_SECRET`. It drains the job queue in-process by default (`EVALHOST_WORKER=inline`); set `EVALHOST_WORKER=external` and run `evalhost work` only for a separate worker process.
 
-`evalhost permissions` prints the same table.
+`uv run evalhost permissions` prints this same permissions table.
 
-For a private endpoint the runner cannot reach, use Action mode. Set `EVALHOST_ACTION_TOKEN` to a long random string and add `.github/workflows` that calls `host/action/action.yml`. The host rejects uploads without that token.
+For private endpoints the hosted worker cannot reach, use Action mode (`eosterloh/vibecheck/host/action@v0.1.0` with `EVALHOST_ACTION_TOKEN`), or run standalone in GitHub Actions without `evalhost` (`eosterloh/vibecheck@v0.1.0`). See [docs/actions.md](docs/actions.md) and [docs/action-mode.md](docs/action-mode.md).
 
-Leave `EVALHOST_ALLOW_PRIVATE` unset in production. It exists so local demos can call `127.0.0.1`. Metadata addresses are refused even when it is set.
+Leave `EVALHOST_ALLOW_PRIVATE` unset in production. Metadata IPs are always blocked even when it is set.
 
 ## 3. Dashboard on Vercel and Neon
 
-Do not point this at production until you mean to.
+`web/` is configured to deploy to Vercel with **Root Directory = `web`** and **zero environment variables**:
 
-1. Create a Neon database. Copy the pooled connection string into `DATABASE_URL`.
-2. From `web/`: `npx drizzle-kit push` against that database. The schema is `web/src/db/schema.ts` (runs, blocked items, secret blobs).
-3. Create a Vercel project from `web/`. Set `DATABASE_URL`. Do not deploy until the variables below are set if you want sign-in.
-4. Create a GitHub OAuth app. Callback URL: `https://<dashboard>/api/auth/callback`. Set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `APP_ORIGIN`.
-5. Generate the secret box key and set it in both the host and the dashboard:
+- `/` renders statically with the product overview, 2-minute quickstart, three real acceptance PR scorecards, pricing, and CTAs.
+- Without `DATABASE_URL`, the local file store automatically falls back to `/tmp/vibecheck-dashboard/store.json` on Vercel's read-only serverless filesystem so `/app`, `/app/runs`, `/app/inbox`, `/app/secrets`, and `/login` render clean unconfigured states (HTTP 200, zero 500s).
+
+When you are ready to enable persistent storage and GitHub sign-in:
+
+1. Create a Neon database and set `DATABASE_URL` (pooled connection string) in Vercel.
+2. From `web/`: run `npx drizzle-kit push` against that database (`web/src/db/schema.ts`).
+3. Create a GitHub OAuth app with callback URL `https://<dashboard>/api/auth/callback` and set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `APP_ORIGIN` in Vercel.
+4. Set `EVALHOST_URL` in Vercel to point at your deployed `evalhost` base URL.
+5. Generate `SECRET_BOX_KEY` (32 random bytes, base64) and set the same value in both `evalhost` and Vercel:
 
 ```bash
-python -c "import os,base64; print(base64.b64encode(os.urandom(32)).decode())"
+python3 -c "import os,base64; print(base64.b64encode(os.urandom(32)).decode())"
 ```
-
-`SECRET_BOX_KEY` is that string. It must be 32 bytes after base64 decoding. The host and the dashboard must share it if both decrypt the same blobs.
-
-Until `DATABASE_URL` is set, the dashboard uses a local file under `.dashboard-data/` and still runs.
 
 ## 4. Stripe
 
-Prices the code enforces: **Free $0 / 50 pull request runs / $5 judge budget**, **Team $49 / 500 / $100**, **Scale $199 / 5000 / $1000**. Create matching Products and Prices in Stripe test mode. Put the price ids in your own notes; the host does not hard-code Stripe price ids.
+Plans enforced in code: **Free $0 / 50 PR runs / $5 judge budget**, **Team $49 / 500 / $100**, **Scale $199 / 5000 / $1000**.
 
-- `STRIPE_SECRET_KEY` — test secret key. Without it, checkout raises and no charge is attempted.
-- `STRIPE_PRICE_TEAM` and `STRIPE_PRICE_SCALE` — the Stripe price ids for the $49 and $199 plans. Checkout calls `POST /v1/checkout/sessions` and returns Stripe's URL.
-- `STRIPE_WEBHOOK_SECRET` — signing secret for `POST /stripe/webhook`.
-- On `checkout.session.completed`, metadata must include `plan` (`team` or `scale`) and `repo` (`owner/name`). The webhook updates the plan. It does not store card data.
+Create matching Products and Prices in Stripe **test mode**:
 
-Use test mode. This repository does not call Stripe during tests.
+- `STRIPE_SECRET_KEY`: test secret key. When unset, checkout raises and no charge is attempted.
+- `STRIPE_PRICE_TEAM` and `STRIPE_PRICE_SCALE`: Stripe price IDs for Team ($49) and Scale ($199).
+- `STRIPE_WEBHOOK_SECRET`: signing secret for `POST /stripe/webhook`.
+- On `checkout.session.completed`, metadata must include `plan` (`team` or `scale`) and `repo` (`owner/name`). The webhook updates the repo plan and stores no card data.
 
 ## 5. Judge and jev keys
 
-- `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENROUTER_API_KEY` — judges and, for the demo, `ANSWER_BACKEND=llm`.
-- jev stays off unless the suite sets `gate.decider: jev` or you export `EVALBOT_JEV=1`. The same OpenRouter key does not silently make jev the decider. jev still cannot outrank the stats gate.
-- `EVALBOT_ALLOWED_ENV` — credential names a suite may interpolate. A pull request cannot add itself to this list.
-- `EVALBOT_ALLOWED_HOSTS` — host ceiling for HTTP targets.
+- `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENROUTER_API_KEY`: enables LLM judges (and `ANSWER_BACKEND=llm` in the demo). Without any key, offline heuristics run deterministically.
+- `EVALBOT_JEV=1`: enables jev when `gate.decider` is `auto` (requires `OPENROUTER_API_KEY`). Setting `OPENROUTER_API_KEY` alone does not turn jev on.
+- `EVALBOT_ALLOWED_ENV`: credential env names a suite is allowed to interpolate. A PR suite cannot opt itself in.
+- `EVALBOT_ALLOWED_HOSTS`: host ceiling for HTTP targets.
 
-## 6. Order to go live
+## 6. Local smoke test before deploying
 
-Do not deploy, install the App, merge the stacked pull requests, or switch Stripe to live mode until you mean to. The commands in section 7 are the ones to run at that point. They are not run by the agent that added them.
+```bash
+uv run pytest -q host/tests/test_e2e_flow.py
+```
 
-1. Confirm Actions is green (section 1).
-2. Run the local end-to-end test: `uv run pytest -q host/tests/test_e2e_flow.py`.
-3. The App already exists (`evalbot-eosterloh`, `5424942`). Set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, and `EVALHOST_ACTION_TOKEN`. Leave the App uninstalled.
-4. Set `SECRET_BOX_KEY` (section 3).
-5. Deploy the host (section 7). Confirm `GET /health`. Set the App webhook to `https://<host>/webhook`. Then install the App on a repository you control.
-6. Create the Neon database and the Vercel project for `web/`. Leave them unpublished until OAuth works on a preview URL. Vercel is the dashboard, not the webhook host.
-7. Create Stripe products in test mode. Pay with a test card only after you have watched one webhook set the plan. Leave live keys unset.
-8. Mint a per-repo ingest token (section 8) for each external suite, starting with `eosterloh/familiar`.
-
-If a step is blocked, the agent opens one comment or issue that says what to reply. It should not open a second one for the same block.
+This tests the full GitHub App install -> setup PR -> degraded preview failing check flow using `MemoryGitHub` with zero external credentials.
 
 ## 7. Deploy the host
 
-`evalhost serve` is a long-lived process. It binds `127.0.0.1` unless you pass `--host` or set `EVALHOST_HOST`. It listens on `$PORT` or `8787`. It exits immediately when `GITHUB_WEBHOOK_SECRET` is unset, including inside Docker. SQLite (baselines, ingest-token hashes, the job queue) lives in `$EVALHOST_STATE_DIR` (default `.evalhost`, file `state.sqlite`).
-
-The image stays running (`auto_stop_machines = "off"` in `fly.toml`) so GitHub can deliver webhooks. The Fly volume is required. A deploy without it fails the mount, and a restart without it drops baselines and token hashes.
+`evalhost serve` binds `127.0.0.1` by default (`EVALHOST_HOST` or `--host` overrides), listens on `$PORT` (default `8787`), and exits immediately if `GITHUB_WEBHOOK_SECRET` is unset. SQLite state (`state.sqlite`, `jobs.sqlite`) lives in `$EVALHOST_STATE_DIR` (default `.evalhost`).
 
 ### Local
 
 ```bash
 export GITHUB_APP_ID=5424942
-export GITHUB_APP_PRIVATE_KEY="$(cat app.pem)"   # or the PEM with \n newlines
-export GITHUB_WEBHOOK_SECRET='…'
-export EVALHOST_ACTION_TOKEN='…'                 # long random string; mints ingest tokens
-export SECRET_BOX_KEY='…'                        # section 3
+export GITHUB_APP_PRIVATE_KEY="$(cat app.pem)"
+export GITHUB_WEBHOOK_SECRET='...'
+export EVALHOST_ACTION_TOKEN='...'
+export SECRET_BOX_KEY='...'
 export EVALHOST_STATE_DIR=.evalhost
 uv run evalhost serve --host 0.0.0.0 --port 8787
 curl -fsS http://127.0.0.1:8787/health
@@ -132,11 +133,9 @@ docker run --rm -p 8787:8787 \
 curl -fsS http://127.0.0.1:8787/health
 ```
 
-The image sets `EVALHOST_HOST=0.0.0.0`, `PORT=8787`, `EVALHOST_STATE_DIR=/var/lib/evalhost`, and `EVALHOST_WORKER=inline`. CI does not build or publish it.
-
 ### Fly
 
-Rename `app` in `fly.toml` if `evalhost` is taken. Create the app and the volume before `fly deploy`.
+Rename `app` in `fly.toml` if `evalhost` is taken. Create the app and volume before `fly deploy` (`auto_stop_machines = "off"` keeps webhooks live; the volume preserves baselines and token hashes):
 
 ```bash
 fly apps create evalhost
@@ -144,59 +143,51 @@ fly volumes create evalhost_data --region iad --size 1
 fly secrets set \
   GITHUB_APP_ID=5424942 \
   GITHUB_APP_PRIVATE_KEY="$(cat app.pem)" \
-  GITHUB_WEBHOOK_SECRET='…' \
-  EVALHOST_ACTION_TOKEN='…' \
-  SECRET_BOX_KEY='…'
+  GITHUB_WEBHOOK_SECRET='...' \
+  EVALHOST_ACTION_TOKEN='...' \
+  SECRET_BOX_KEY='...'
 fly deploy
 curl -fsS https://evalhost.fly.dev/health
 ```
 
-Then set the GitHub App webhook to `https://<app>.fly.dev/webhook` and install the App.
-
-There is no Modal app file. The same image is the process Modal would run. Set `EVALHOST_WORKER=external` and run `evalhost work` only when the queue drain is a separate process. Vercel stays on `web/`.
-
-### Environment
+### Environment reference
 
 | Variable | Where | Required to serve |
 |---|---|---|
-| `GITHUB_APP_ID` | host | For GitHub API calls. `5424942` for this App. |
-| `GITHUB_APP_PRIVATE_KEY` | host | PEM. Newlines may be `\n`. |
+| `GITHUB_APP_ID` | host | For GitHub API calls (`5424942` for `evalbot-eosterloh`). |
+| `GITHUB_APP_PRIVATE_KEY` | host | PEM (literal `\n` accepted). |
 | `GITHUB_WEBHOOK_SECRET` | host | Yes. `evalhost serve` refuses to listen without it. |
-| `EVALHOST_ACTION_TOKEN` | host | For `POST /action/result` and for minting ingest tokens. |
-| `EVALHOST_HOST` | host | Bind address. Default `127.0.0.1`. Docker and Fly set `0.0.0.0`. |
+| `EVALHOST_ACTION_TOKEN` | host | For `POST /action/result` and minting ingest tokens. |
+| `EVALHOST_HOST` | host | Bind address (default `127.0.0.1`; Docker/Fly set `0.0.0.0`). |
 | `PORT` | host | Default `8787`. |
-| `EVALHOST_STATE_DIR` | host | SQLite directory. Fly mounts `evalhost_data` at `/var/lib/evalhost`. |
-| `EVALHOST_WORKER` | host | `inline` (default) drains the queue in the web process. `external` expects `evalhost work`. |
-| `EVALHOST_ALLOW_PRIVATE` | host | Unset in production. `1` lets local demos call `127.0.0.1`. |
-| `SECRET_BOX_KEY` | host and dashboard | 32 bytes, base64. Shared when both decrypt the same blobs. |
-| `STRIPE_SECRET_KEY` | host | Test secret only. Checkout raises when it is unset. Do not put a live key here until you decide to charge. |
-| `STRIPE_PRICE_TEAM`, `STRIPE_PRICE_SCALE` | host | Test-mode price ids. |
+| `EVALHOST_STATE_DIR` | host | SQLite directory (Fly mounts `evalhost_data` at `/var/lib/evalhost`). |
+| `EVALHOST_WORKER` | host | `inline` (default) or `external` (with `evalhost work`). |
+| `EVALHOST_ALLOW_PRIVATE` | host | Unset in production (`1` allows `127.0.0.1` for local demos). |
+| `SECRET_BOX_KEY` | host and dashboard | 32 bytes base64, shared if both decrypt the same blobs. |
+| `STRIPE_SECRET_KEY` | host | Test secret only until ready to charge. |
+| `STRIPE_PRICE_TEAM`, `STRIPE_PRICE_SCALE` | host | Test-mode Stripe price IDs. |
 | `STRIPE_WEBHOOK_SECRET` | host | Signs `POST /stripe/webhook`. |
-| `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY` | host | Judges. `OPENROUTER_API_KEY` does not turn jev on. |
-| `EVALBOT_JEV` | host | `1` selects jev when the suite decider is `auto`. Ingest forces stats either way. |
-| `EVALBOT_ALLOWED_ENV`, `EVALBOT_ALLOWED_HOSTS` | host | Ceilings for suite interpolation and HTTP targets. |
-| `DATABASE_URL` | dashboard | Neon pooled URL. Unset uses `.dashboard-data/`. |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `APP_ORIGIN` | dashboard | GitHub OAuth. Callback `https://<dashboard>/api/auth/callback`. |
-| `EVALHOST_URL` | dashboard | Base URL of the host, when the dashboard calls it. |
-| `DASHBOARD_DATA` | dashboard | Override for the local file store. |
-
-Ingest tokens are not an environment variable on the host. Mint them (section 8) and store each one in the consumer repo as `EVALHOST_INGEST_TOKEN`.
+| `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY` | host | Optional LLM judges. |
+| `EVALBOT_JEV` | host | `1` enables jev when suite decider is `auto`. |
+| `EVALBOT_ALLOWED_ENV`, `EVALBOT_ALLOWED_HOSTS` | host | Ceilings for suite env interpolation and HTTP targets. |
+| `DATABASE_URL` | dashboard | Neon pooled URL. Unset degrades to local/tmp file store. |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `APP_ORIGIN` | dashboard | GitHub OAuth (`https://<dashboard>/api/auth/callback`). |
+| `EVALHOST_URL` | dashboard | Base URL of deployed `evalhost`. |
+| `DASHBOARD_DATA` | dashboard | Override path for local file store. |
 
 ## 8. Mint an ingest token
 
-Run this against the host that will receive results. On Fly, `POST /ingest/tokens` writes the hash on the volume. The CLI writes the SQLite file in `EVALHOST_STATE_DIR` on the machine where you run it.
+Mint on the deployed host (CLI writes local SQLite; HTTP endpoint writes to the deployed volume):
 
 ```bash
+# Locally:
 uv run evalhost ingest-token --repo eosterloh/familiar
-```
 
-Stdout is the token, once. Stderr is the 8-hex prefix. Save the token into the Familiar repository secret `EVALHOST_INGEST_TOKEN`. The host stores SHA-256 only.
-
-```bash
+# Against a deployed host:
 curl -sS -X POST "https://<host>/ingest/tokens" \
   -H "X-Eval-Action-Token: $EVALHOST_ACTION_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"repo":"eosterloh/familiar"}'
 ```
 
-Revoke with `uv run evalhost ingest-token --repo eosterloh/familiar --revoke-prefix <8 hex>` or `DELETE /ingest/tokens/<prefix>` and the same action-token header. The wire format, schema, and workflow are in [docs/ingest.md](docs/ingest.md).
+Save the returned token in the consumer repo as secret `EVALHOST_INGEST_TOKEN` (only SHA-256 is stored on the host). Revoke with `DELETE /ingest/tokens/<8-hex-prefix>` or `uv run evalhost ingest-token --repo eosterloh/familiar --revoke-prefix <prefix>`. See [docs/ingest.md](docs/ingest.md).
